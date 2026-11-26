@@ -40,8 +40,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   // Match every media/face content endpoint, with or without a trailing
   // path segment — face URLs end in `/content` (no slash), media URLs end in
-  // `/content/normalized` etc.
-  if (!url.pathname.match(/^\/api\/(media|face)\/[^/]+\/content(\/|$)/)) return;
+  // `/content/normalized` etc. Portfolio asset thumbnails too
+  // (`/api/portfolio/asset/<originalId>/thumbnail`).
+  if (!url.pathname.match(/^\/api\/(media|face)\/[^/]+\/content(\/|$)/) && !url.pathname.match(/^\/api\/portfolio\/asset\/[^/]+\/thumbnail$/)) return;
 
   event.respondWith((async () => {
     // If we have no token (fresh SW after install OR after browser eviction),

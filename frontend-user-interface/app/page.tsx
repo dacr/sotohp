@@ -11,6 +11,7 @@ import { LocationPin } from "../components/LocationPin";
 import { MediaEditModal } from "../components/MediaEditModal";
 import { useCurrentMedia } from "../hooks/useCurrentMedia";
 import { usePersonsMap } from "../hooks/usePersons";
+import { usePortfoliosByOriginal } from "../hooks/usePortfolios";
 import { useAuth } from "../lib/keycloak-auth";
 import { degreesToOrientation, displayRotationDegrees, effectiveRotationDegrees } from "../lib/orientation";
 import { pushRecentPersonId } from "../lib/recent-persons";
@@ -78,6 +79,7 @@ function ViewerPageInner() {
   const [editingFace, setEditingFace] = useState<DetectedFace | null>(null);
   const [editingMedia, setEditingMedia] = useState(false);
   const [addingToPortfolio, setAddingToPortfolio] = useState(false);
+  const portfoliosByOriginal = usePortfoliosByOriginal();
   const [addFaceMode, setAddFaceMode] = useState(false);
   const [addFaceDraw, setAddFaceDraw] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const addFaceStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1000,6 +1002,23 @@ function ViewerPageInner() {
               ) : (
                 <span>-</span>
               )}
+            </div>
+            <div>
+              <strong>Portfolios:</strong>{" "}
+              {(() => {
+                const holders = media ? portfoliosByOriginal.get(media.original.id) ?? [] : [];
+                return holders.length > 0 ? (
+                  <span className="kw-chips">
+                    {holders.map((p) => (
+                      <span className="chip" key={p.id} style={{ cursor: "pointer" }} title="Open portfolio" onClick={() => router.push(`/portfolios/?id=${encodeURIComponent(p.id)}`)}>
+                        {p.name}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span>-</span>
+                );
+              })()}
             </div>
             <div>
               <strong>Id:</strong>{" "}

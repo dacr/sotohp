@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../lib/keycloak-auth";
 import { mediaTimestamp } from "../lib/media-timestamp";
 import { displayRotationDegrees } from "../lib/orientation";
-import type { Media } from "../lib/api-client";
+import type { Media, Portfolio } from "../lib/api-client";
 
 // How long a hovered tile keeps its full-size layer after the pointer leaves. The normalized
 // image is far heavier than the miniature, and sweeping the pointer across a grid touches dozens
@@ -13,7 +13,18 @@ import type { Media } from "../lib/api-client";
 // instead of one per tile passed over. Long enough that moving out and back doesn't re-flash.
 const HI_RES_LINGER_MS = 1500;
 
-export function MosaicTile({ media, offset, highlighted = false }: { media: Media; offset: number; highlighted?: boolean }) {
+export function MosaicTile({
+  media,
+  offset,
+  highlighted = false,
+  portfolios,
+}: {
+  media: Media;
+  offset: number;
+  highlighted?: boolean;
+  // When given and non-empty, the tile shows a marker naming the portfolios holding this photo.
+  portfolios?: Portfolio[];
+}) {
   const { api } = useAuth();
   const router = useRouter();
   const [hiLoaded, setHiLoaded] = useState(false);
@@ -57,6 +68,11 @@ export function MosaicTile({ media, offset, highlighted = false }: { media: Medi
       <img className="layer-mini" src={api.mediaMiniatureUrl(media.accessKey)} loading="lazy" decoding="async" alt="" />
       {wantHi && (
         <img className={`layer-hi${hiLoaded ? " loaded" : ""}`} src={api.mediaNormalizedUrl(media.accessKey)} loading="lazy" decoding="async" alt="" onLoad={() => setHiLoaded(true)} />
+      )}
+      {portfolios && portfolios.length > 0 && (
+        <span className="mosaic-portfolio-badge" title={`In portfolio${portfolios.length > 1 ? "s" : ""}: ${portfolios.map((p) => p.name).join(", ")}`}>
+          ★{portfolios.length > 1 ? ` ${portfolios.length}` : ""}
+        </span>
       )}
       <button
         type="button"

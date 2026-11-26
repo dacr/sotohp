@@ -14,10 +14,20 @@ case class AuthConfig(
   jwksRefreshIntervalSeconds: Int = 300
 )
 
+// Portfolio albums mirrored to erahs (https://erahs.code-examples.org/) : disabled without a token.
+// The token is an erahs API token created on its /profile page with a long lifetime (erahs tokens
+// otherwise die with the 4h session they come from).
+case class ErahsConfig(
+  url: String = "https://erahs.code-examples.org",
+  token: Option[String] = None,
+  maxImageSize: Int = 2560 // longest side of the uploaded photos, erahs keeps at most 2560 by default
+)
+
 case class ApiConfig(
   listeningPort: Int,
   clientResourcesPath: String,
   auth: AuthConfig = AuthConfig(),
+  erahs: ErahsConfig = ErahsConfig(),
   cacheMaxAgeSeconds: Int = 900
 )
 

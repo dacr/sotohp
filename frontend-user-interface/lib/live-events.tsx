@@ -30,6 +30,8 @@ function queryKeysForEvent({ entity, id }: ApiEvent): QueryKey[] {
       return id ? [["persons"], ["person", id]] : [["persons"]];
     case "portfolio":
       return id ? [["portfolios"], ["portfolio", id]] : [["portfolios"]];
+    case "erahs": // the erahs album of a portfolio (publication status, sync progress)
+      return id ? [["portfolioErahs", id]] : [];
     case "bag":
       return id ? [["bags"], ["bag", id]] : [["bags"]];
     case "media":

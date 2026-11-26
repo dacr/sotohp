@@ -17,6 +17,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { MosaicTile } from "../../components/MosaicTile";
+import { usePortfoliosByOriginal } from "../../hooks/usePortfolios";
 import { useAuth } from "../../lib/keycloak-auth";
 import type { Media } from "../../lib/api-client";
 
@@ -35,6 +36,7 @@ export default function SearchPage() {
 
 function SearchPageInner() {
   const { api } = useAuth();
+  const portfoliosByOriginal = usePortfoliosByOriginal();
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -207,7 +209,7 @@ function SearchPageInner() {
       {results.length > 0 && (
         <div className="search-grid" ref={gridRef} onScroll={onGridScroll}>
           {results.map((m, i) => (
-            <MosaicTile key={m.accessKey} media={m} offset={i} />
+            <MosaicTile key={m.accessKey} media={m} offset={i} portfolios={portfoliosByOriginal.get(m.original.id)} />
           ))}
         </div>
       )}

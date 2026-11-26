@@ -18,6 +18,7 @@ import fr.janalyse.sotohp.api.protocol.*
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.api.protocol.{ApiPersonCreate, ApiPersonUpdate}
 import fr.janalyse.sotohp.api.security.{SecureEndpoints, SecurityService, UserContext}
+import fr.janalyse.sotohp.api.erahs.ErahsSyncService
 import wvlet.airframe.ulid.ULID
 import fr.janalyse.sotohp.service.model.SynchronizeAction
 import fr.janalyse.sotohp.service.model.SynchronizeAction.Start
@@ -43,7 +44,7 @@ import java.util.UUID
 
 object ApiApp extends ZIOAppDefault {
 
-  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService
+  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService & ErahsSyncService
 
   // -------------------------------------------------------------------------------------------------------------------
 
@@ -1990,7 +1991,7 @@ object ApiApp extends ZIOAppDefault {
       .get
       .out(
         streamBody(ZioStreams)(ApiPortfolio.apiPortfolioSchema, NdJson, Some(StandardCharsets.UTF_8))
-          .description("NDJSON (one Portfolio JSON object per line, with empty assets list for performance)")
+          .description("NDJSON (one Portfolio JSON object per line, assets included)")
       )
       .errorOutVariantPrepend(statusForApiInternalError)
       .serverLogic[ApiEnv](user =>
@@ -2193,6 +2194,126 @@ object ApiApp extends ZIOAppDefault {
       )
 
   // -------------------------------------------------------------------------------------------------------------------
+  // Portfolio asset thumbnails : cropped and turned server side, kept on disk (AssetThumbnails)
+
+  def parseAssetBox(raw: Option[String]): IO[ApiIssue, Option[BoundingBox]] =
+    raw.map(_.trim).filter(_.nonEmpty) match {
+      case None       => ZIO.none
+      case Some(text) =>
+        ZIO
+          .attempt(text.split(",").map(_.trim.toDouble).toList)
+          .collect(()) { case List(x, y, w, h) if Seq(x, y, w, h).forall(v => v >= 0d && v <= 1d) => BoundingBox(XAxis(x), YAxis(y), BoxWidth(w), BoxHeight(h)) }
+          .mapBoth(_ => ApiInvalidOrMissingInput("Invalid box, expected x,y,width,height fractions"), Some(_))
+    }
+
+  val portfolioAssetThumbnailEndpoint =
+    securePortfolioEndpoint()
+      .name("Get portfolio asset thumbnail")
+      .summary("A small JPEG of a portfolio asset, cropped to its box and turned as the photo is shown")
+      .get
+      .in("asset")
+      .in(path[UUID]("originalId"))
+      .in("thumbnail")
+      .in(query[Option[String]]("box").description("the asset selected box, as x,y,width,height fractions"))
+      .out(header[String]("Content-Type"))
+      .out(header[String]("Cache-Control"))
+      .out(byteArrayBody)
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        (rawOriginalId, rawBox) =>
+          for {
+            originalId <- extractOriginalId(rawOriginalId)
+            box        <- parseAssetBox(rawBox)
+            config     <- ApiConfig.config.orDie
+            bytes      <- AssetThumbnails
+                            .thumbnail(originalId, box)
+                            .logError("Couldn't render portfolio asset thumbnail")
+                            .mapError(_ => ApiInternalError("Couldn't render portfolio asset thumbnail"))
+                            .someOrFail(ApiResourceNotFound("No image for this asset yet"))
+          } yield (MediaType.ImageJpeg.toString, s"private, max-age=${config.cacheMaxAgeSeconds}", bytes)
+      )
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // Portfolio publication on erahs : once published, the album follows the portfolio changes by itself (ErahsSyncService)
+
+  def erahsIssue(what: String)(err: Throwable): ApiIssue = err match {
+    case _: java.util.NoSuchElementException => ApiResourceNotFound(err.getMessage)
+    case _: fr.janalyse.sotohp.api.erahs.ErahsNotConfigured => ApiInvalidOrMissingInput(err.getMessage)
+    case _                         => ApiInternalError(s"$what : ${err.getMessage}")
+  }
+
+  val portfolioErahsGetEndpoint =
+    securePortfolioEndpoint()
+      .name("Get portfolio erahs publication")
+      .summary("Where and how the portfolio is published on erahs")
+      .get
+      .in(path[String]("portfolioId"))
+      .in("erahs")
+      .out(jsonBody[ApiErahsPublication])
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawPortfolioId =>
+          extractPortfolioId(rawPortfolioId)
+            .flatMap(id => ErahsSyncService.status(id).logError("Couldn't get erahs publication").mapError(erahsIssue("Couldn't get erahs publication")))
+      )
+
+  val portfolioErahsPublishEndpoint =
+    securePortfolioEndpoint()
+      .name("Publish portfolio on erahs")
+      .summary("Create the erahs album of the portfolio (when not already done) and sync it in the background")
+      .post
+      .in(path[String]("portfolioId"))
+      .in("erahs")
+      .out(jsonBody[ApiErahsPublication])
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawPortfolioId =>
+          extractPortfolioId(rawPortfolioId)
+            .flatMap(id =>
+              ErahsSyncService.publish(id).logError("Couldn't publish portfolio on erahs").mapError(erahsIssue("Couldn't publish on erahs"))
+                <* EventBusService.publish(ApiEvent("erahs", Some(id.toString), ApiEventAction.created))
+            )
+      )
+
+  val portfolioErahsSyncEndpoint =
+    securePortfolioEndpoint()
+      .name("Sync portfolio erahs publication")
+      .summary("Bring the erahs album back in step with the portfolio, in the background (repair)")
+      .post
+      .in(path[String]("portfolioId"))
+      .in("erahs")
+      .in("sync")
+      .out(jsonBody[ApiErahsPublication])
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawPortfolioId =>
+          extractPortfolioId(rawPortfolioId)
+            .flatMap(id => ErahsSyncService.resync(id).logError("Couldn't sync erahs publication").mapError(erahsIssue("Couldn't sync on erahs")))
+      )
+
+  val portfolioErahsRemoveEndpoint =
+    securePortfolioEndpoint()
+      .name("Remove portfolio erahs publication")
+      .summary("Delete the erahs album of the portfolio; the portfolio itself is kept")
+      .delete
+      .in(path[String]("portfolioId"))
+      .in("erahs")
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawPortfolioId =>
+          extractPortfolioId(rawPortfolioId)
+            .flatMap(id => ErahsSyncService.remove(id).logError("Couldn't remove erahs publication").mapError(erahsIssue("Couldn't remove the erahs album")))
+      )
+
+  // -------------------------------------------------------------------------------------------------------------------
   val serviceStatusLogic = ZIO.succeed(ApiStatus(alive = true))
 
   val serviceStatusEndpoint =
@@ -2341,6 +2462,11 @@ object ApiApp extends ZIOAppDefault {
     portfolioAssetAddEndpoint,
     portfolioAssetUpdateEndpoint,
     portfolioAssetRemoveEndpoint,
+    portfolioAssetThumbnailEndpoint,
+    portfolioErahsGetEndpoint,
+    portfolioErahsPublishEndpoint,
+    portfolioErahsSyncEndpoint,
+    portfolioErahsRemoveEndpoint,
     // -------------------------
     ownerCreateEndpoint,
     ownerListEndpoint,
@@ -2497,6 +2623,7 @@ object ApiApp extends ZIOAppDefault {
                           SearchService.live,
                           securityServiceLayer,
                           EventBusService.live,
+                          ErahsSyncService.live,
                           serverConfigLayer,
                           Server.live,
                           Scope.default

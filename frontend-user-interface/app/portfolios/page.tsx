@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { Suspense, useState } from "react";
 import { AssetThumb } from "../../components/AssetThumb";
 import { CropEditor } from "../../components/CropEditor";
+import { ErahsPublicationBar } from "../../components/ErahsPublicationBar";
 import { Modal } from "../../components/Modal";
 import { PortfolioAssetViewer } from "../../components/PortfolioAssetViewer";
-import { useInViewport } from "../../hooks/useInViewport";
 import { useMediaAccessKey } from "../../hooks/useMediaAccessKey";
 import { useAuth } from "../../lib/keycloak-auth";
 import {
@@ -142,6 +143,24 @@ function PortfolioDetail({
   const { api } = useAuth();
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
+  const router = useRouter();
+  const queryClient = useQueryClient();
+
+  // The Viewer tab is addressed by media access key; resolve it on demand through the same
+  // ["state", originalId] cache entry useMediaAccessKey fills.
+  async function openInViewerTab(asset: Asset) {
+    try {
+      const accessKey = await queryClient.fetchQuery({
+        queryKey: ["state", asset.originalId],
+        queryFn: async () => (await api.getState(asset.originalId)).mediaAccessKey ?? null,
+        staleTime: 60_000,
+      });
+      if (!accessKey) throw new Error("no media for this original");
+      router.push(`/?media=${encodeURIComponent(accessKey)}`);
+    } catch {
+      showError("This photo can't be found in the library");
+    }
+  }
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
 
@@ -149,7 +168,7 @@ function PortfolioDetail({
   const assets = portfolio.assets || [];
 
   async function handleDelete() {
-    if (!confirm(`Delete portfolio "${portfolio!.name}" and all its assets?`)) return;
+    if (!confirm(`Delete portfolio "${portfolio!.name}" and all its assets? Its erahs album, if published, is deleted too.`)) return;
     try {
       await deletePortfolio.mutateAsync(portfolio!.id);
       onBack();
@@ -204,6 +223,7 @@ function PortfolioDetail({
           🗑 Delete
         </button>
       </div>
+      <ErahsPublicationBar portfolioId={portfolio.id} assetCount={assets.length} />
       {portfolio.description && <p className="muted" style={{ margin: "8px 4px" }}>{portfolio.description}</p>}
       <ul className="list">
         {assets.length === 0 && <li style={{ color: "#9ca3af", textAlign: "center", padding: 24 }}>No asset yet. Open a photo in the Viewer and use &quot;Add to portfolio…&quot; to add one.</li>}
@@ -212,6 +232,7 @@ function PortfolioDetail({
             key={`${asset.originalId}-${i}`}
             asset={asset}
             onView={() => setViewerIndex(i)}
+            onOpenInViewer={() => openInViewerTab(asset)}
             onEdit={() => setEditingAsset(asset)}
             onRemove={async () => {
               if (!confirm("Remove this asset from the portfolio?")) return;
@@ -241,29 +262,36 @@ function PortfolioDetail({
   );
 }
 
-function PortfolioAssetTile({ asset, onView, onEdit, onRemove }: { asset: Asset; onView: () => void; onEdit: () => void; onRemove: () => void }) {
-  const [ref, inView] = useInViewport<HTMLLIElement>();
-  const accessKey = useMediaAccessKey(inView ? asset.originalId : null);
-
+function PortfolioAssetTile({
+  asset,
+  onView,
+  onOpenInViewer,
+  onEdit,
+  onRemove,
+}: {
+  asset: Asset;
+  onView: () => void;
+  onOpenInViewer: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
   return (
     <li
-      ref={ref}
-      style={accessKey ? { cursor: "pointer" } : undefined}
+      style={{ cursor: "pointer" }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
-        if (accessKey) onView();
+        onView();
       }}
     >
       <div className="list-thumb">
-        {!accessKey && <span>Loading…</span>}
-        {accessKey && <AssetThumb asset={asset} resolveRotation />}
+        <AssetThumb asset={asset} />
         {asset.selectedBox && <span className="icon-badge">✂ Cropped</span>}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, margin: "4px 0 2px 0" }}>
         <div style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {asset.description ? <span style={{ color: "#374151", fontStyle: "italic" }}>{asset.description}</span> : <span style={{ color: "#9ca3af", fontStyle: "italic" }}>No description</span>}
         </div>
-        <button className="pf-asset-icon pf-asset-view" title="Open in viewer tab" aria-label="Open in viewer tab" disabled={!accessKey} onClick={onView}>
+        <button className="pf-asset-icon pf-asset-view" title="Open in viewer tab" aria-label="Open in viewer tab" onClick={onOpenInViewer}>
           👁
         </button>
         <button className="pf-asset-icon pf-asset-edit" title="Edit description" aria-label="Edit description" onClick={onEdit}>

@@ -35,6 +35,7 @@ export type OriginalFaces = components["schemas"]["OriginalFaces"];
 export type Portfolio = components["schemas"]["Portfolio"];
 export type PortfolioCreate = components["schemas"]["PortfolioCreate"];
 export type PortfolioUpdate = components["schemas"]["PortfolioUpdate"];
+export type ErahsPublication = components["schemas"]["ErahsPublication"];
 export type Asset = components["schemas"]["Asset"];
 export type BoundingBox = components["schemas"]["BoundingBox"];
 export type State = components["schemas"]["State"];
@@ -118,6 +119,14 @@ export class ApiClient {
   }
   mediaNormalizedUrl(mediaAccessKey: string): string {
     return `/api/media/${encodeURIComponent(mediaAccessKey)}/content/normalized${this.imageUrlAuth()}`;
+  }
+  // A portfolio asset, cropped to its box and turned as the photo is shown, small, cached server side.
+  portfolioAssetThumbnailUrl(asset: Asset): string {
+    const b = asset.selectedBox;
+    const box = b && b.width > 0 && b.height > 0 ? `box=${[b.x, b.y, b.width, b.height].join(",")}` : "";
+    const auth = this.imageUrlAuth().replace(/^\?/, "");
+    const query = [box, auth].filter(Boolean).join("&");
+    return `/api/portfolio/asset/${encodeURIComponent(asset.originalId)}/thumbnail${query ? `?${query}` : ""}`;
   }
   mediaMiniatureUrl(mediaAccessKey: string): string {
     return `/api/media/${encodeURIComponent(mediaAccessKey)}/content/miniature${this.imageUrlAuth()}`;
@@ -366,6 +375,19 @@ export class ApiClient {
   }
   removePortfolioAsset(portfolioId: string, body: Asset): Promise<void> {
     return this.request(`/api/portfolio/${encodeURIComponent(portfolioId)}/asset`, { method: "DELETE", body: JSON.stringify(body) });
+  }
+  // The erahs album mirroring a portfolio: once published, the backend keeps it in step by itself.
+  getPortfolioErahs(portfolioId: string): Promise<ErahsPublication> {
+    return this.request(`/api/portfolio/${encodeURIComponent(portfolioId)}/erahs`);
+  }
+  publishPortfolioErahs(portfolioId: string): Promise<ErahsPublication> {
+    return this.request(`/api/portfolio/${encodeURIComponent(portfolioId)}/erahs`, { method: "POST" });
+  }
+  syncPortfolioErahs(portfolioId: string): Promise<ErahsPublication> {
+    return this.request(`/api/portfolio/${encodeURIComponent(portfolioId)}/erahs/sync`, { method: "POST" });
+  }
+  removePortfolioErahs(portfolioId: string): Promise<void> {
+    return this.request(`/api/portfolio/${encodeURIComponent(portfolioId)}/erahs`, { method: "DELETE" });
   }
 
   // -- Sync admin -------------------------------------------------------------------------
