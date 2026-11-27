@@ -6,10 +6,14 @@ import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.service.json.{*, given}
 import sttp.tapir.Schema
 
+import java.time.OffsetDateTime
+
 case class ApiAsset(
   originalId: OriginalId,
   selectedBox: Option[ApiBoundingBox],
-  description: Option[AssetDescription]
+  description: Option[AssetDescription],
+  addedAt: Option[OffsetDateTime] = None,  // read only: when it joined the portfolio
+  timestamp: Option[OffsetDateTime] = None // read only: its photo's timestamp (shoot date)
 )
 
 object ApiAsset {

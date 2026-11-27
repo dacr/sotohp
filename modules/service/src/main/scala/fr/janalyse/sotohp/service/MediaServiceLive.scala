@@ -1571,7 +1571,7 @@ class MediaServiceLive private (
       .withFieldConst(_.assets, assets)
       .transform
 
-  // Assets ordered by the shoot date of their media, oldest first;
+  // Assets ordered by the shoot date of their media, oldest first, each given that timestamp;
   // assets whose media is unknown are pushed to the end.
   private def sortAssetsByShootDate(daoAssets: List[DaoAsset]) =
     ZIO
@@ -1582,8 +1582,22 @@ class MediaServiceLive private (
       }
       .map(
         _.sortBy((timestamp, _) => timestamp.map(_.toInstant.toEpochMilli).getOrElse(Long.MaxValue))
-          .map((_, daoAsset) => daoAsset.transformInto[Asset])
+          .map((timestamp, daoAsset) => daoAsset.into[Asset].withFieldConst(_.timestamp, timestamp).transform)
       )
+
+  // The stored asset an API asset designates: same photo and crop, the same description preferred.
+  private def storedAsset(portfolioId: PortfolioId, asset: Asset): IO[ServiceIssue, Option[DaoAsset]] = {
+    val wanted = asset.transformInto[DaoAsset]
+    collections.portfolioAssets
+      .fetch(portfolioId)
+      .mapBoth(
+        err => ServiceDatabaseIssue(s"Couldn't fetch portfolio assets : $err"),
+        { stored =>
+          val same = stored.filter(dao => dao.originalId == wanted.originalId && dao.selectedBox == wanted.selectedBox)
+          same.find(_.description == wanted.description).orElse(same.headOption)
+        }
+      )
+  }
 
   override def portfolioList(): Stream[ServiceStreamIssue, Portfolio] = {
     collections.portfolios
@@ -1645,9 +1659,10 @@ class MediaServiceLive private (
       result   <- ZIO.foreach(maybeDao) { dao =>
                     collections.portfolioAssets
                       .fetch(portfolioId)
+                      .flatMap(sortAssetsByShootDate)
                       .mapBoth(
                         err => ServiceDatabaseIssue(s"Couldn't fetch portfolio assets : $err"),
-                        daoAssets => daoPortfolio2Portfolio(dao, daoAssets.map(_.transformInto[Asset]))
+                        assets => daoPortfolio2Portfolio(dao, assets)
                       )
                   }
     } yield result
@@ -1673,10 +1688,12 @@ class MediaServiceLive private (
              .fetch(portfolioId)
              .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch portfolio : $err"))
              .someOrFail(ServiceUserIssue(s"Portfolio not found : ${portfolioId.asString}"))
-      _ <- collections.portfolioAssets
-             .put(portfolioId, asset.transformInto[DaoAsset])
-             .mapError(err => ServiceDatabaseIssue(s"Couldn't add portfolio asset : $err"))
-    } yield asset
+      now  <- Clock.currentDateTime
+      added = asset.copy(addedAt = Some(now))
+      _    <- collections.portfolioAssets
+                .put(portfolioId, added.transformInto[DaoAsset])
+                .mapError(err => ServiceDatabaseIssue(s"Couldn't add portfolio asset : $err"))
+    } yield added
   }
 
   override def portfolioAssetUpdate(
@@ -1684,19 +1701,22 @@ class MediaServiceLive private (
     oldAsset: Asset,
     newAsset: Asset
   ): IO[ServiceIssue, Option[Asset]] = {
-    val oldDao = oldAsset.transformInto[DaoAsset]
-    val newDao = newAsset.transformInto[DaoAsset]
     for {
-      removed <- collections.portfolioAssets
-                   .delete(portfolioId, oldDao)
-                   .mapError(err => ServiceDatabaseIssue(s"Couldn't remove old portfolio asset : $err"))
-      result  <- if (!removed) ZIO.succeed(Option.empty[Asset])
-                 else collections.portfolioAssets
-                        .put(portfolioId, newDao)
-                        .mapBoth(
-                          err => ServiceDatabaseIssue(s"Couldn't put updated portfolio asset : $err"),
-                          _ => Some(newAsset)
-                        )
+      maybeOld <- storedAsset(portfolioId, oldAsset)
+      removed  <- ZIO.foreach(maybeOld)(oldDao =>
+                    collections.portfolioAssets
+                      .delete(portfolioId, oldDao)
+                      .mapError(err => ServiceDatabaseIssue(s"Couldn't remove old portfolio asset : $err"))
+                  )
+      // it keeps the time it joined the portfolio
+      updated   = newAsset.copy(addedAt = maybeOld.flatMap(_.addedAt), timestamp = None)
+      result   <- if (!removed.contains(true)) ZIO.succeed(Option.empty[Asset])
+                  else collections.portfolioAssets
+                         .put(portfolioId, updated.transformInto[DaoAsset])
+                         .mapBoth(
+                           err => ServiceDatabaseIssue(s"Couldn't put updated portfolio asset : $err"),
+                           _ => Some(updated)
+                         )
     } yield result
   }
 
@@ -1704,9 +1724,13 @@ class MediaServiceLive private (
     portfolioId: PortfolioId,
     asset: Asset
   ): IO[ServiceIssue, Boolean] = {
-    collections.portfolioAssets
-      .delete(portfolioId, asset.transformInto[DaoAsset])
-      .mapError(err => ServiceDatabaseIssue(s"Couldn't remove portfolio asset : $err"))
+    storedAsset(portfolioId, asset).flatMap {
+      case None         => ZIO.succeed(false)
+      case Some(stored) =>
+        collections.portfolioAssets
+          .delete(portfolioId, stored)
+          .mapError(err => ServiceDatabaseIssue(s"Couldn't remove portfolio asset : $err"))
+    }
   }
 
   // -------------------------------------------------------------------------------------------------------------------

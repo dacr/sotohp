@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { AssetThumb } from "../../components/AssetThumb";
 import { CropEditor } from "../../components/CropEditor";
 import { ErahsPublicationBar } from "../../components/ErahsPublicationBar";
@@ -22,6 +22,31 @@ import {
 } from "../../hooks/usePortfolios";
 import { showError, showWarning } from "../../lib/toast";
 import type { Asset, BoundingBox, Portfolio } from "../../lib/api-client";
+
+// How a portfolio's assets are listed, remembered by the browser: the photo timestamp, newest first
+// (default), the description (alphabetical, undescribed ones last), or the addition, newest first
+// (assets added before addition dates were kept come last, by photo timestamp).
+type AssetSort = "timestamp" | "description" | "added";
+const ASSET_SORT_KEY = "portfolio.assetSort";
+const time = (iso?: string) => (iso ? new Date(iso).getTime() : Number.NEGATIVE_INFINITY);
+const byTimestamp = (a: Asset, b: Asset) => time(b.timestamp) - time(a.timestamp);
+
+function sortAssets(assets: Asset[], sort: AssetSort): Asset[] {
+  const sorted = [...assets];
+  if (sort === "description") {
+    sorted.sort((a, b) => {
+      const da = a.description?.trim() || "";
+      const db = b.description?.trim() || "";
+      if (!da !== !db) return da ? -1 : 1;
+      return da.localeCompare(db, undefined, { sensitivity: "base", numeric: true }) || byTimestamp(a, b);
+    });
+  } else if (sort === "added") {
+    sorted.sort((a, b) => time(b.addedAt) - time(a.addedAt) || byTimestamp(a, b));
+  } else {
+    sorted.sort(byTimestamp);
+  }
+  return sorted;
+}
 
 export default function PortfoliosPage() {
   return (
@@ -163,9 +188,22 @@ function PortfolioDetail({
   }
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [sort, setSort] = useState<AssetSort>("timestamp");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(ASSET_SORT_KEY) as AssetSort | null;
+      if (saved === "timestamp" || saved === "description" || saved === "added") setSort(saved);
+    } catch {}
+  }, []);
+  function persistSort(s: AssetSort) {
+    setSort(s);
+    try {
+      localStorage.setItem(ASSET_SORT_KEY, s);
+    } catch {}
+  }
+  const assets = useMemo(() => sortAssets(portfolio?.assets || [], sort), [portfolio, sort]);
 
   if (!portfolio) return <section className="page" />;
-  const assets = portfolio.assets || [];
 
   async function handleDelete() {
     if (!confirm(`Delete portfolio "${portfolio!.name}" and all its assets? Its erahs album, if published, is deleted too.`)) return;
@@ -197,6 +235,11 @@ function PortfolioDetail({
         <button onClick={onBack}>← Back</button>
         <span style={{ fontWeight: 600, marginLeft: 8 }}>{portfolio.name}</span>
         <span style={{ flex: 1 }} />
+        <select className="pf-sort-select" aria-label="Sort assets" style={{ padding: 4, borderRadius: 6, border: "1px solid #ccc", fontSize: 13 }} value={sort} onChange={(e) => persistSort(e.target.value as AssetSort)}>
+          <option value="timestamp">Sort: Photo date, newest first</option>
+          <option value="description">Sort: Description</option>
+          <option value="added">Sort: Added, newest first</option>
+        </select>
         <button onClick={() => refetch()}>↻ Refresh</button>
         <button
           disabled={assets.length === 0}
@@ -313,7 +356,7 @@ function AssetEditModal({ portfolioId, asset, onClose }: { portfolioId: string; 
   const [cropBox, setCropBox] = useState<BoundingBox | null>(asset.selectedBox || null);
 
   async function handleSave() {
-    const oldAsset: Asset = { originalId: asset.originalId, selectedBox: asset.selectedBox, description: asset.description };
+    const oldAsset: Asset = { originalId: asset.originalId, selectedBox: asset.selectedBox, description: asset.description, addedAt: asset.addedAt };
     const newAsset: Asset = { originalId: asset.originalId, selectedBox: cropBox || undefined, description: description.trim() || undefined };
     try {
       await updateAsset.mutateAsync({ portfolioId, oldAsset, newAsset });
