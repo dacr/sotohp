@@ -28,7 +28,8 @@ import java.time.{Instant, OffsetDateTime, ZoneOffset}
   * The album mirrors the portfolio : same photos in the same order (oldest first, as served by
   * MediaService.portfolioGet), each with its asset description. Photos are rendered from the original :
   * turned upright as sotohp shows them, cropped to the asset selected box, scaled down to
-  * `maxImageSize`, encoded as JPEG without any metadata (erahs strips it anyway). A crop change makes a
+  * `maxImageSize`, encoded as JPEG without any metadata (erahs strips it anyway); the shooting date and location
+  * sotohp knows (corrected or deduced) are given along, and set again on the album photos when they change. A crop change makes a
   * new picture (the old one is deleted). Videos are not published, erahs only takes pictures. Changes
   * done on the erahs side are overwritten on the next sync (pictures deleted there are uploaded again,
   * extra ones are deleted, the order is restored); a publication deleted on erahs unlinks the portfolio.
@@ -256,8 +257,9 @@ class ErahsSyncServiceLive(
       missing       = publishable.filterNot(asset => known.contains(assetKeyOf(asset))).distinctBy(assetKeyOf)
       uploaded     <- ZIO.foldLeft(missing)(known) { (acc, asset) =>
                         for {
-                          jpeg  <- render(originals(asset.originalId).get, asset.selectedBox)
-                          item  <- client.upload(publicationId, fileNameOf(originals(asset.originalId).get.original), jpeg)
+                          media  = originals(asset.originalId).get
+                          jpeg  <- render(media, asset.selectedBox)
+                          item  <- client.upload(publicationId, fileNameOf(media.original), jpeg, takenAtOf(media), positionOf(media))
                           now    = acc + (assetKeyOf(asset) -> DaoErahsItem(assetKeyOf(asset), item.name))
                           // saved along, so that an interrupted sync does not upload them again
                           _     <- saveIfStillLinked(portfolioId, initial.copy(items = now.values.toList))
@@ -265,11 +267,23 @@ class ErahsSyncServiceLive(
                       }
       ordered       = publishable.map(assetKeyOf).distinct.flatMap(uploaded.get)
       descriptions  = publishable.map(asset => assetKeyOf(asset) -> asset.description.map(_.text.trim.take(2000)).getOrElse("")).toMap
-      wantedItems   = ordered.map(item => ErahsItem(item.name, descriptions.getOrElse(item.assetKey, "")))
+      // shooting dates and positions as sotohp knows them (user corrections, deduced locations), not the EXIF ones
+      medias        = publishable.map(asset => assetKeyOf(asset) -> originals(asset.originalId).get).toMap
+      wantedItems   = ordered.map { item =>
+                        val media = medias(item.assetKey)
+                        ErahsItem(item.name, descriptions.getOrElse(item.assetKey, ""), takenAtOf(media), positionOf(media))
+                      }
       title         = portfolio.name.text.trim.take(200)
       summary       = portfolio.description.map(_.text).getOrElse("").take(5000)
       current      <- if (missing.isEmpty) ZIO.succeed(remote) else client.get(publicationId)
-      inStep        = current.title == title && current.summary == summary && current.items.map(i => (i.name, i.description)) == wantedItems.map(i => (i.name, i.description))
+      currentItems  = current.items.map(i => i.name -> i).toMap
+      // erahs keeps a date or position when none is given : only the known ones are compared
+      metadataInStep = wantedItems.forall(wanted =>
+                         wanted.takenAt.forall(at => currentItems.get(wanted.name).flatMap(_.takenAt).contains(at)) &&
+                           wanted.position.forall(p => current.positions.get(wanted.name).contains(p))
+                       )
+      inStep        = current.title == title && current.summary == summary && metadataInStep &&
+                        current.items.map(i => (i.name, i.description)) == wantedItems.map(i => (i.name, i.description))
       _            <- client.update(publicationId, title, summary, wantedItems).unless(inStep)
       // an empty album can't stay published on erahs
       wantPublished = wantedItems.nonEmpty
@@ -293,6 +307,19 @@ class ErahsSyncServiceLive(
       case Some(_) => s"${asset.originalId.asString}:${AssetImaging.boxSignature(asset.selectedBox)}"
       case None    => asset.originalId.asString
     }
+
+  private val takenAtFormat = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
+  /** The shooting date (corrected, else the camera's, else the bag's), in the photo's local time; never the file date. */
+  private def takenAtOf(media: Media): Option[String] =
+    media.shootDateTime
+      .orElse(media.original.cameraShootDateTime)
+      .orElse(media.bag.flatMap(_.timestamp))
+      .map(_.offsetDateTime.toLocalDateTime.format(takenAtFormat))
+
+  /** The effective location : user-defined, deduced, the camera's or the bag's. */
+  private def positionOf(media: Media): Option[ErahsPosition] =
+    media.location.map(l => ErahsPosition(l.latitude.doubleValue, l.longitude.doubleValue, l.altitude.map(_.value)))
 
   private def fileNameOf(original: Original): String = {
     val name = original.mediaPath.path.getFileName.toString

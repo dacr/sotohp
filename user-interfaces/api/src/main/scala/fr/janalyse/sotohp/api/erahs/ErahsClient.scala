@@ -10,11 +10,25 @@ import zio.*
 // an erahs API token (created on its /profile page with a long lifetime, for a service). See the
 // erahs OpenAPI spec (/api/openapi.json) for the full contract.
 
-case class ErahsItem(name: String, description: String = "")
-case class ErahsPublication(id: String, kind: String, title: String = "", summary: String = "", items: List[ErahsItem] = Nil, published: Boolean = false)
+/** Where a photo was taken, decimal degrees; erahs keeps it private, only its owner reads it back. */
+case class ErahsPosition(latitude: Double, longitude: Double, altitude: Option[Double] = None)
+
+/** `takenAt` is the shooting date in the photo's local time (`2019-07-14T18:30:00`), public : it orders the albums. */
+case class ErahsItem(name: String, description: String = "", takenAt: Option[String] = None, position: Option[ErahsPosition] = None)
+
+/** `positions` (by item name) are only given to the publication's owner. */
+case class ErahsPublication(
+  id: String,
+  kind: String,
+  title: String = "",
+  summary: String = "",
+  items: List[ErahsItem] = Nil,
+  published: Boolean = false,
+  positions: Map[String, ErahsPosition] = Map.empty
+)
 
 private case class ErahsCreate(kind: String, title: String, summary: String)
-private case class ErahsItemUpdate(name: String, description: String)
+private case class ErahsItemUpdate(name: String, description: String, takenAt: Option[String], position: Option[ErahsPosition])
 private case class ErahsUpdate(title: String, summary: String, items: List[ErahsItemUpdate])
 private case class ErahsPublished(published: Boolean)
 private case class ErahsErrorBody(code: Option[String] = None, error: Option[String] = None)
@@ -61,19 +75,29 @@ class ErahsClient(baseUrl: String, token: String, backend: Backend[Task]) {
   def createAlbum(title: String, summary: String): Task[ErahsPublication] =
     call(json(basicRequest, ErahsCreate("album", title, summary)).post(uri"$api/me/publications"), "create publication")(readFromString[ErahsPublication](_))
 
-  /** Title, summary, and the items in their new order with their descriptions : the ones left out are deleted. */
+  /** Title, summary, and the items in their new order with their descriptions, shooting dates and positions (kept
+    * when absent) : the ones left out are deleted.
+    */
   def update(id: String, title: String, summary: String, items: List[ErahsItem]): Task[ErahsPublication] = {
-    val in = ErahsUpdate(title, summary, items.map(i => ErahsItemUpdate(i.name, i.description)))
+    val in = ErahsUpdate(title, summary, items.map(i => ErahsItemUpdate(i.name, i.description, i.takenAt, i.position)))
     call(json(basicRequest, in).put(uri"$api/me/publications/$id"), "update publication")(readFromString[ErahsPublication](_))
   }
 
   def setPublished(id: String, published: Boolean): Task[ErahsPublication] =
     call(json(basicRequest, ErahsPublished(published)).put(uri"$api/me/publications/$id/published"), "publish")(readFromString[ErahsPublication](_))
 
-  /** Adds a picture, appended at the end; returns the name erahs gave it. */
-  def upload(id: String, fileName: String, jpeg: Array[Byte]): Task[ErahsItem] = {
-    val part = multipart("file", jpeg).fileName(fileName).contentType(MediaType.ImageJpeg)
-    call(basicRequest.post(uri"$api/me/publications/$id/files").multipartBody(part).response(asStringAlways), "upload")(readFromString[ErahsItem](_))
+  /** Adds a picture, appended at the end, with its shooting date and position (the JPEG has no metadata); returns the
+    * name erahs gave it.
+    */
+  def upload(id: String, fileName: String, jpeg: Array[Byte], takenAt: Option[String], position: Option[ErahsPosition]): Task[ErahsItem] = {
+    val file     = multipart("file", jpeg).fileName(fileName).contentType(MediaType.ImageJpeg)
+    val metadata =
+      takenAt.map(multipart("takenAt", _)).toList ++
+        position.toList.flatMap(p =>
+          List(multipart("latitude", p.latitude.toString), multipart("longitude", p.longitude.toString)) ++ p.altitude.map(a => multipart("altitude", a.toString))
+        )
+    val request  = basicRequest.post(uri"$api/me/publications/$id/files").multipartBody(file :: metadata).response(asStringAlways)
+    call(request, "upload")(readFromString[ErahsItem](_))
   }
 
   def delete(id: String): Task[Unit] =
