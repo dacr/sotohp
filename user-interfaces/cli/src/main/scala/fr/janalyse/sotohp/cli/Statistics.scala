@@ -158,7 +158,30 @@ object Statistics extends CommonsCLI {
     }
   }
 
-  private def reportStats(stats: Statistics, personCount: Long) = {
+  val topIdentifiedPersonsLimit = 20
+
+  /** Count user-identified faces per person, highest first, limited to the top entries. */
+  private val topIdentifiedPersons =
+    for {
+      countByPerson <- MediaService
+                         .faceList()
+                         .runFold(Map.empty[PersonId, Int]) { (acc, face) =>
+                           face.identifiedPersonId match {
+                             case None           => acc
+                             case Some(personId) => acc + (personId -> (acc.getOrElse(personId, 0) + 1))
+                           }
+                         }
+      persons       <- MediaService.personList().runCollect
+      personsById    = persons.map(p => p.id -> p).toMap
+    } yield countByPerson.toList
+      .sortBy((_, count) => -count)
+      .take(topIdentifiedPersonsLimit)
+      .map { (personId, count) =>
+        val name = personsById.get(personId).map(p => s"${p.firstName.text} ${p.lastName.text}").getOrElse(s"unknown person $personId")
+        name -> count
+      }
+
+  private def reportStats(stats: Statistics, personCount: Long, topPersons: List[(String, Int)]) = {
     import stats.*
     val duplicatedCount = stats.duplicated.count((_, count) => count > 1)
     val bagCount        = bagsCount.count((k, v) => k.isDefined)
@@ -205,6 +228,11 @@ object Statistics extends CommonsCLI {
       _ <- Console.printLine("-----------------------------------------------------------------------------------------")
       _ <- Console.printLine(s"${UNDERLINED}${BLUE}Photo count by focal length :$RESET")
       _ <- Console.printLine(s"${GREEN}${focals.map { case (f, c) => s"${f}->${f+focalRangeStep-1}mm : $c" }.mkString("\n")}$RESET")
+      _ <- Console.printLine("-----------------------------------------------------------------------------------------")
+      _ <- Console.printLine(s"${UNDERLINED}${BLUE}Top ${topPersons.size} persons by identified faces count :$RESET")
+      _ <- ZIO.foreachDiscard(topPersons.zipWithIndex) { case ((name, c), index) =>
+             Console.printLine(f"$GREEN${index + 1}%2d. $name : $c$RESET")
+           }
     } yield stats
   }
 
@@ -213,7 +241,8 @@ object Statistics extends CommonsCLI {
     for {
       stats       <- mediaStream.runFoldZIO(Statistics())(updateStats)
       personCount <- MediaService.personCount()
-      _           <- reportStats(stats, personCount)
+      topPersons  <- topIdentifiedPersons
+      _           <- reportStats(stats, personCount, topPersons)
       _           <- ZIO.logInfo("reported")
     } yield ()
   }
