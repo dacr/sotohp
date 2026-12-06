@@ -37,6 +37,7 @@ case class SynchronizeRun(
   finishedAt: OffsetDateTime,
   outcome: SynchronizeOutcome,
   checkedCount: Long,
+  movedCount: Long,
   toProcessCount: Long,
   processedCount: Long,
   problemCount: Long,
@@ -54,6 +55,7 @@ case class SynchronizeStatus(
   currentStore: Option[String],
   checkedCount: Long,          // files looked at
   unreadableCount: Long,       // files found but impossible to read as a media
+  movedCount: Long,            // known originals found at another path, relinked with all their data
   toProcessCount: Long,        // never synchronized medias found so far, the processing phase total
   processedCount: Long,        // medias that went through the processors
   indexedCount: Long,          // medias published to the search engine and marked synchronized
@@ -80,6 +82,7 @@ object SynchronizeStatus {
     currentStore = None,
     checkedCount = 0,
     unreadableCount = 0,
+    movedCount = 0,
     toProcessCount = 0,
     processedCount = 0,
     indexedCount = 0,

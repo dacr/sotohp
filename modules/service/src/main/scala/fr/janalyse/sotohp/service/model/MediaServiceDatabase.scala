@@ -39,5 +39,6 @@ case class MediaServiceDatabase(
   normalized: LMDBCollection[OriginalId, DaoOriginalNormalized],
   persons: LMDBCollection[PersonId, DaoPerson],
   portfolios: LMDBCollection[PortfolioId, DaoPortfolio],
-  portfolioAssets: LMDBMulti[PortfolioId, DaoAsset]
+  portfolioAssets: LMDBMulti[PortfolioId, DaoAsset],
+  originalAliases: LMDBCollection[OriginalId, DaoOriginalAlias]
 )

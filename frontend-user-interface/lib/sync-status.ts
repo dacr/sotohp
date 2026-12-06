@@ -85,6 +85,7 @@ export function syncTooltip(status: SynchronizeStatus, now = Date.now()): string
     lines.push(`${syncKind(status)[0].toUpperCase()}${syncKind(status).slice(1)} running for ${compactDuration(secondsSince(status.startedAt, now))}`);
     const store = status.storeCount > 1 && status.phase === "scanning" ? ` (store ${status.storeIndex}/${status.storeCount})` : "";
     lines.push(`${fmt(status.checkedCount)} files checked${store}, ${fmt(status.toProcessCount)} new`);
+    if (status.movedCount > 0) lines.push(`${fmt(status.movedCount)} moved file(s) relinked`);
     if (status.phase !== "scanning") lines.push(`${fmt(status.processedCount)} of ${fmt(status.toProcessCount)} new medias processed`);
     if (status.remainingSeconds != null) lines.push(`Remaining time ≈ ${compactDuration(status.remainingSeconds)}`);
     else if (status.phase === "scanning") lines.push("Remaining time known once the scan is done");
@@ -94,6 +95,7 @@ export function syncTooltip(status: SynchronizeStatus, now = Date.now()): string
     const run = status.lastRun;
     lines.push(`Last ${run.addedThoseLastDays ? "quick" : "full"} sync ${run.outcome}, ${ago(run.finishedAt, now)} (took ${compactDuration((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)})`);
     lines.push(`${fmt(run.checkedCount)} files checked, ${fmt(run.processedCount)} of ${fmt(run.toProcessCount)} new medias processed`);
+    if (run.movedCount > 0) lines.push(`${fmt(run.movedCount)} moved file(s) relinked`);
     if (run.failure) lines.push(`Failure : ${run.failure}`);
     if (run.problemCount > 0) lines.push(`${fmt(run.problemCount)} problem(s)`);
   } else {

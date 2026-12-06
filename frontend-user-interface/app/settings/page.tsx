@@ -59,6 +59,7 @@ function RunningPanel({ status, now, onStop, stopping }: { status: SynchronizeSt
         <Step state={scanning ? "active" : "done"} title="Scan the stores">
           <div className="muted-sm">
             {fmt(status.checkedCount)} files checked{scanning ? store : ""} · <strong>{fmt(status.toProcessCount)}</strong> new
+            {status.movedCount > 0 && <> · {fmt(status.movedCount)} moved</>}
             {status.unreadableCount > 0 && <> · {fmt(status.unreadableCount)} unreadable</>}
             {scanRate !== null && <> · {fmt(scanRate)} files/min</>}
           </div>
@@ -122,6 +123,7 @@ function LastRun({ run, now }: { run: SynchronizeRun; now: number }) {
       </div>
       <div className="muted-sm">
         {fmt(run.checkedCount)} files checked · {fmt(run.processedCount)} of {fmt(run.toProcessCount)} new medias processed
+        {run.movedCount > 0 && <> · {fmt(run.movedCount)} moved files relinked</>}
         {run.problemCount > 0 && <> · {fmt(run.problemCount)} problem(s)</>}
       </div>
       {run.failure && <div className="sync-alert sync-alert--bad">{run.failure}</div>}

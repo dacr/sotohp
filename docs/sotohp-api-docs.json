@@ -6995,6 +6995,7 @@
           "finishedAt",
           "outcome",
           "checkedCount",
+          "movedCount",
           "toProcessCount",
           "processedCount",
           "problemCount"
@@ -7016,6 +7017,10 @@
             "type" : "string"
           },
           "checkedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "movedCount" : {
             "type" : "integer",
             "format" : "int64"
           },
@@ -7046,6 +7051,7 @@
           "storeIndex",
           "checkedCount",
           "unreadableCount",
+          "movedCount",
           "toProcessCount",
           "processedCount",
           "indexedCount",
@@ -7086,6 +7092,10 @@
             "format" : "int64"
           },
           "unreadableCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "movedCount" : {
             "type" : "integer",
             "format" : "int64"
           },

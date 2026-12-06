@@ -337,14 +337,21 @@ Stores are the on-disk photo source directories that feed the library.
 ## 11. Settings — Synchronization
 
 - **As a user, I can keep my library up to date** from the Settings tab.
-  - **Quick scan:** only index files added in the last *N* days (with suggested
-    presets 7 / 20 / 42).
+  - **Quick scan:** only index files added, modified, moved or renamed in the
+    last *N* days (with suggested presets 7 / 20 / 42).
   - **Full sync:** scan all stores. The Synchronize button label reflects the
     chosen mode (quick / full).
   - My quick-scan toggle and day count are remembered.
+- **As a user, I can reorganize my directories:** a file moved or renamed
+  inside its store is recognized by its content (SHA-256) when its previous
+  path no longer exists. It keeps its media and everything attached to it
+  (faces and identified persons, description, keywords, star, captions,
+  portfolios...) and joins the bag of its new directory. A copy of a file still
+  present at its former path is a new photo.
 - **As a user, I can monitor a running synchronization:**
   - Live status shows whether it's running, the elapsed duration, the
-    processed / checked item counts, and the last-update time.
+    processed / checked item counts, the moved files relinked, and the
+    last-update time.
   - The status polls automatically while the tab is open and stops when I leave.
   - The button is disabled while a sync is running.
   - When a run finishes, cached lookups are invalidated so newly indexed media

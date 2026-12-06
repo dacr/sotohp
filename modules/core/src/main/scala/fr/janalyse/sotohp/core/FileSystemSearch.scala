@@ -11,6 +11,16 @@ import java.util.stream.{Stream => JStream}
 
 object FileSystemSearch {
 
+  /** When a file last changed, in epoch millis : the latest of its modification time and, where the file
+    * system tells it, its status change time. A moved or renamed file keeps its modification time but
+    * gets a new status change time, so a quick scan (files changed these last days) still finds it.
+    */
+  def lastChanged(path: Path): Long = {
+    val modified = path.toFile.lastModified()
+    val changed  = Try(Files.getAttribute(path, "unix:ctime").asInstanceOf[java.nio.file.attribute.FileTime].toMillis).getOrElse(modified)
+    Math.max(modified, changed)
+  }
+
   private def makeBaseDirectory(baseDirectorySpec: String): Either[FileSystemSearchIssue, BaseDirectoryPath] = {
     Try(Path.of(baseDirectorySpec).normalize()) match {
       case Failure(exception) => Left(FileSystemSearchInvalidBaseDirectory(s"Given base directory is invalid", baseDirectorySpec, exception))
@@ -108,7 +118,7 @@ object FileSystemSearch {
       .map(stream =>
         stream
           .filter { case (searchRoot = sr, originalPath = op) =>
-            searchFilter.isEmpty || searchFilter.exists(_.fileLastModifiedCriteria(FileLastModified(op.file.lastModified())))
+            searchFilter.isEmpty || searchFilter.exists(_.fileLastModifiedCriteria(FileLastModified(lastChanged(op.path))))
           }
           .map { case (searchRoot = sr, originalPath = op) =>
             OriginalBuilder.originalFromFile(sr, op)

@@ -56,6 +56,11 @@ type LMDBIssues = StorageUserError | StorageSystemError | IndexErrors
 /** The synchronization run in progress, and how to ask it to stop at the next media. */
 private[service] case class SynchronizeRunHandle(fiber: Fiber[Nothing, Unit], stop: Promise[Nothing, Unit])
 
+/** An original whose file is gone, a candidate for a moved file of the same content. */
+private[service] case class VanishedOriginal(originalId: OriginalId, mediaPath: OriginalPath)
+
+private[service] type VanishedOriginals = Map[(StoreId, OriginalHash), List[VanishedOriginal]]
+
 class MediaServiceLive private (
   lmdb: LMDB,
   search: SearchService,
@@ -1857,12 +1862,124 @@ class MediaServiceLive private (
 
   // -------------------------------------------------------------------------------------------------------------------
 
-  private def synchronizeOriginal(original: Original): IO[ServiceIssue, Original] = {
-    val logic = for {
-      available <- originalExists(original.id)
-      _         <- originalUpsert(original).when(!available)
-    } yield original
-    logic @@ LogContext.original(original)
+  private def originalAbsolutePath(original: Original): java.nio.file.Path =
+    original.store.baseDirectory.path.resolve(original.mediaPath.path)
+
+  private def originalFileExists(original: Original): UIO[Boolean] =
+    ZIO.attemptBlocking(originalAbsolutePath(original).toFile.exists()).orElseSucceed(false)
+
+  /** The originals of the scanned stores whose file is gone, by store and content hash : the
+    * candidates for a moved file. A store whose base directory is itself missing (unmounted disk)
+    * gives none, its files are not gone.
+    */
+  private def vanishedOriginalsBuild(stores: Chunk[Store]): IO[ServiceIssue, VanishedOriginals] =
+    for {
+      reachable <- ZIO.filter(stores)(store => ZIO.attemptBlocking(store.baseDirectory.path.toFile.isDirectory).orElseSucceed(false))
+      storesById = reachable.map(store => store.id -> store).toMap
+      vanished  <- collections.originals
+                     .stream()
+                     .mapError(err => ServiceDatabaseIssue(s"Couldn't stream originals : $err"))
+                     .collect { case dao if storesById.contains(dao.storeId) => dao -> storesById(dao.storeId) }
+                     .filterZIO((dao, store) => ZIO.attemptBlocking(!store.baseDirectory.path.resolve(dao.mediaPath.path).toFile.exists()).orElseSucceed(false))
+                     .mapZIO((dao, _) =>
+                       collections.states
+                         .fetch(dao.id)
+                         .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch state : $err"))
+                         .map(_.flatMap(_.originalHash).map(hash => (dao.storeId, hash) -> VanishedOriginal(dao.id, dao.mediaPath)))
+                     )
+                     .collectSome
+                     .runFold(Map.empty: VanishedOriginals) { case (acc, (key, found)) => acc.updated(key, found :: acc.getOrElse(key, Nil)) }
+      _         <- ZIO.logInfo("Vanished originals looked up") @@ LogContext.kv("count" -> vanished.values.map(_.size).sum)
+    } yield vanished
+
+  private def vanishedForget(vanished: Ref.Synchronized[Option[VanishedOriginals]], originalId: OriginalId): UIO[Unit] =
+    vanished.update(_.map(_.view.mapValues(_.filterNot(_.originalId == originalId)).filter((_, candidates) => candidates.nonEmpty).toMap))
+
+  /** The vanished original the scanned file is a copy of, removed from the candidates so another
+    * copy of the same content is not taken for it too. The vanished originals are only looked up
+    * once per run, when the first unknown file shows up, and the file is only hashed when there is
+    * one to find in its store.
+    */
+  private def vanishedClaim(vanished: Ref.Synchronized[Option[VanishedOriginals]], stores: Chunk[Store], scanned: Original): IO[ServiceIssue, Option[VanishedOriginal]] =
+    for {
+      index   <- vanished.updateSomeAndGetZIO { case None => vanishedOriginalsBuild(stores).map(Some(_)) }.map(_.getOrElse(Map.empty))
+      hash    <- if (!index.keys.exists((storeId, _) => storeId == scanned.store.id)) ZIO.none
+                 else ZIO.attemptBlocking(HashOperations.fileDigest(originalAbsolutePath(scanned)).toOption.map(OriginalHash.apply)).orElseSucceed(None)
+      claimed <- ZIO.foreach(hash)(hash =>
+                   vanished.modify { current =>
+                     val key        = (scanned.store.id, hash)
+                     val candidates = current.flatMap(_.get(key)).getOrElse(Nil)
+                     val fileName   = scanned.mediaPath.path.getFileName
+                     candidates.find(_.mediaPath.path.getFileName == fileName).orElse(candidates.headOption) match {
+                       case None         => (None, current)
+                       case Some(chosen) =>
+                         val remaining = candidates.filterNot(_ == chosen)
+                         (Some(chosen), current.map(index => if (remaining.isEmpty) index - key else index.updated(key, remaining)))
+                     }
+                   }
+                 )
+    } yield claimed.flatten
+
+  /** The known original a moved file is : it keeps its id, so its media, faces, persons, captions...
+    * stay attached, and the id of the new path becomes an alias of it.
+    */
+  private def synchronizeRelink(
+    vanished: Ref.Synchronized[Option[VanishedOriginals]],
+    scanned: Original,
+    originalId: OriginalId,
+    previousPath: OriginalPath
+  ): IO[ServiceIssue, (original: Original, moved: Boolean)] = {
+    val original = scanned.copy(id = originalId)
+    for {
+      _ <- collections.originalAliases
+             .upsert(scanned.id, _ => DaoOriginalAlias(aliasId = scanned.id, originalId = originalId))
+             .mapError(err => ServiceDatabaseIssue(s"Couldn't record original alias : $err"))
+             .when(scanned.id != originalId)
+      _ <- originalUpsert(original)
+      _ <- vanishedForget(vanished, originalId)
+      _ <- synchronizeStatusUpdate(s => s.copy(movedCount = s.movedCount + 1))
+      _ <- ZIO.logInfo("Original moved") @@ LogContext.original(original) @@ LogContext.kv("previousPath" -> previousPath.path.toString)
+    } yield (original = original, moved = true)
+  }
+
+  /** Which known original a scanned file is - its id comes from its path :
+    *   - the original with that id, at that path : the same file as before
+    *   - the original with that id, elsewhere and gone from there : moved back where it was first found
+    *   - the original that id is an alias of, at that path : a moved file already relinked
+    *   - an original of the same store whose file is gone, with the same content : a moved file
+    *   - otherwise a new original.
+    * None when that id is an original found elsewhere which is still there : reported, left alone.
+    */
+  private def synchronizeOriginal(vanished: Ref.Synchronized[Option[VanishedOriginals]], stores: Chunk[Store])(
+    scanned: Original
+  ): IO[ServiceIssue, Option[(original: Original, moved: Boolean)]] = {
+    val aliasTarget: IO[ServiceIssue, Option[Original]] =
+      collections.originalAliases
+        .fetch(scanned.id)
+        .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch original alias : $err"))
+        .flatMap(ZIO.foreach(_)(alias => originalGet(alias.originalId)))
+        .map(_.flatten.filter(_.mediaPath == scanned.mediaPath))
+
+    val logic = originalGet(scanned.id).flatMap {
+      case Some(known) if known.mediaPath == scanned.mediaPath => ZIO.some((original = scanned, moved = false))
+      case Some(known)                                         =>
+        originalFileExists(known).flatMap {
+          case false => synchronizeRelink(vanished, scanned, known.id, known.mediaPath).asSome
+          case true  =>
+            (ZIO.logWarning("Original id conflict") @@ LogContext.kv("knownPath" -> known.mediaPath.path.toString)) *>
+              synchronizeProblem(s"Already known as ${known.mediaPath.path} which is still there", Some(originalAbsolutePath(scanned).toString)).as(None)
+        }
+      case None                                                =>
+        aliasTarget.flatMap {
+          case Some(target) => ZIO.some((original = scanned.copy(id = target.id), moved = false))
+          case None         =>
+            vanishedClaim(vanished, stores, scanned).flatMap {
+              case Some(found) => synchronizeRelink(vanished, scanned, found.originalId, found.mediaPath).asSome
+              case None        => originalUpsert(scanned).as(Some((original = scanned, moved = false)))
+            }
+        }
+    }
+    logic @@ LogContext.original(scanned)
   }
 
   private def getBagForAttachment(attachment: BagAttachment): IO[ServiceIssue, Option[Bag]] = {
@@ -1928,7 +2045,7 @@ class MediaServiceLive private (
     logic @@ LogContext.original(original)
   }
 
-  private def synchronizeMedia(input: (original: Original, state: State)): IO[ServiceIssue, (media: Media, state: State)] = {
+  private def synchronizeMedia(moved: Boolean)(input: (original: Original, state: State)): IO[ServiceIssue, (media: Media, state: State)] = {
     val relatedBagAttachment = MediaBuilder.buildBagAttachment(input.original)
     val logic                = for {
       mayBeBag          <- ZIO
@@ -1959,8 +2076,26 @@ class MediaServiceLive private (
                                  .flatMap(daoMedia => daoMedia2Media(daoMedia).map(media => (buildMediaAccessKey(media), media)))
                                  .mapError(err => ServiceDatabaseIssue(s"Couldn't create media : $err"))
                              }
-    } yield (currentMediaTuple.media, input.state)
+      media             <- if (moved) synchronizeMovedMedia(currentMediaTuple.media, input.original, mayBeBag) else ZIO.succeed(currentMediaTuple.media)
+    } yield (media, input.state)
     logic @@ LogContext.original(input.original)
+  }
+
+  /** A moved media keeps all its own data (description, keywords, dates, locations, faces...), but
+    * goes to the bag of its new directory, and is published again to the search engine.
+    */
+  private def synchronizeMovedMedia(current: Media, original: Original, bag: Option[Bag]): IO[ServiceIssue, Media] = {
+    val moved = current.copy(original = original, bag = bag)
+    if (current.bag.map(_.id) == bag.map(_.id)) ZIO.succeed(moved)
+    else
+      for {
+        updated <- collections.medias
+                     .update(current.original.id, _ => moved.transformInto[DaoMedia](using DaoMedia.transformer))
+                     .mapError(err => ServiceDatabaseIssue(s"Couldn't move media to its new bag : $err"))
+                     .someOrFail(ServiceDatabaseIssue(s"Couldn't find the moved media : ${current.original.id}"))
+                     .flatMap(daoMedia2Media)
+        _       <- searchRepublish(updated, Some(current))
+      } yield updated
   }
 
   /** Remote processors (served by an external AI server) get skipped for the rest of a sync run once
@@ -2394,28 +2529,31 @@ class MediaServiceLive private (
           )
     }
 
-    def scanned(found: Either[OriginalIssue, Original]): IO[ServiceIssue, Option[OriginalId]] = found match {
+    def scanned(vanished: Ref.Synchronized[Option[VanishedOriginals]])(found: Either[OriginalIssue, Original]): IO[ServiceIssue, Option[OriginalId]] = found match {
       case Left(issue)     =>
         (ZIO.logWarning("Unreadable file") @@ LogContext.kv("path" -> issue.path, "error" -> describeIssue(issue))) *>
           synchronizeStatusUpdate(s => s.copy(checkedCount = s.checkedCount + 1, unreadableCount = s.unreadableCount + 1)) *>
           synchronizeProblem(s"Unreadable file : ${describeIssue(issue)}", Some(issue.path.toString)).as(None)
-      case Right(original) =>
+      case Right(scannedOriginal) =>
         for {
-          _     <- synchronizeStatusUpdate(s => s.copy(checkedCount = s.checkedCount + 1))
-          input <- ZIO.blocking(synchronizeOriginal(original).flatMap(synchronizeState).flatMap(synchronizeMedia))
-          isNew  = input.state.mediaLastSynchronized.isEmpty
-          _     <- synchronizeStatusUpdate(s => s.copy(toProcessCount = s.toProcessCount + 1)).when(isNew)
-        } yield Option.when(isNew)(original.id)
+          _        <- synchronizeStatusUpdate(s => s.copy(checkedCount = s.checkedCount + 1))
+          resolved <- ZIO.blocking(synchronizeOriginal(vanished, stores)(scannedOriginal))
+          inputs   <- ZIO.foreach(resolved)(found => ZIO.blocking(synchronizeState(found.original).flatMap(synchronizeMedia(found.moved))))
+          toProcess = inputs.filter(_.state.mediaLastSynchronized.isEmpty).map(_.media.original.id)
+          _        <- synchronizeStatusUpdate(s => s.copy(toProcessCount = s.toProcessCount + 1)).when(toProcess.isDefined)
+        } yield toProcess
     }
 
-    ZStream
-      .fromIterable(stores.zipWithIndex)
-      .flatMap(storeOriginals)
-      .rechunk(1) // so a stop request is seen between two files
-      .haltWhen(stop)
-      .mapZIO(scanned)
-      .collectSome
-      .runCollect
+    Ref.Synchronized.make(Option.empty[VanishedOriginals]).flatMap(vanished =>
+      ZStream
+        .fromIterable(stores.zipWithIndex)
+        .flatMap(storeOriginals)
+        .rechunk(1) // so a stop request is seen between two files
+        .haltWhen(stop)
+        .mapZIO(scanned(vanished))
+        .collectSome
+        .runCollect
+    )
   }
 
   /** Runs the processors on the medias found never synchronized, then publishes them to the search
@@ -2500,6 +2638,7 @@ class MediaServiceLive private (
                    finishedAt = now,
                    outcome = outcome,
                    checkedCount = status.checkedCount,
+                   movedCount = status.movedCount,
                    toProcessCount = status.toProcessCount,
                    processedCount = status.processedCount,
                    problemCount = status.problemCount,
@@ -2769,6 +2908,7 @@ object MediaServiceLive {
   private val personsCollectionName              = "persons"
   private val portfoliosCollectionName           = "portfolios"
   private val portfolioAssetsCollectionName      = "portfolioAssets"
+  private val originalAliasesCollectionName      = "originalAliases"
 
   private val allCollections = List(
     originalsCollectionName,
@@ -2792,7 +2932,8 @@ object MediaServiceLive {
     miniaturesCollectionName,
     normalizedCollectionName,
     personsCollectionName,
-    portfoliosCollectionName
+    portfoliosCollectionName,
+    originalAliasesCollectionName
   )
 
   def setupMediaServiceDatabase(lmdb: LMDB): ZIO[Any, LMDBIssues, MediaServiceDatabase] = for {
@@ -2886,6 +3027,7 @@ object MediaServiceLive {
     collectionPersons              <- lmdb.collectionCreate[PersonId, DaoPerson](personsCollectionName, false)
     collectionPortfolios           <- lmdb.collectionCreate[PortfolioId, DaoPortfolio](portfoliosCollectionName, false)
     collectionPortfolioAssets      <- lmdb.multiCreate[PortfolioId, DaoAsset](portfolioAssetsCollectionName, false)
+    collectionOriginalAliases      <- lmdb.collectionCreate[OriginalId, DaoOriginalAlias](originalAliasesCollectionName, false)
     collections                     = MediaServiceDatabase(
                                         originalIdByTimestamp = indexOriginalIdByTimestamp,
                                         originalIdByPosition = indexOriginalIdByPosition,
@@ -2917,7 +3059,8 @@ object MediaServiceLive {
                                         normalized = collectionNormalized,
                                         persons = collectionPersons,
                                         portfolios = collectionPortfolios,
-                                        portfolioAssets = collectionPortfolioAssets
+                                        portfolioAssets = collectionPortfolioAssets,
+                                        originalAliases = collectionOriginalAliases
                                       )
   } yield collections
 

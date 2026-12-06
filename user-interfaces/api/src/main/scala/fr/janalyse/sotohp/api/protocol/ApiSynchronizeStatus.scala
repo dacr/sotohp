@@ -38,6 +38,7 @@ case class ApiSynchronizeRun(
   finishedAt: OffsetDateTime,
   outcome: String, // "completed" | "stopped" | "failed"
   checkedCount: Long,
+  movedCount: Long,
   toProcessCount: Long,
   processedCount: Long,
   problemCount: Long,
@@ -60,6 +61,7 @@ case class ApiSynchronizeStatus(
   currentStore: Option[String],
   checkedCount: Long,
   unreadableCount: Long,
+  movedCount: Long,
   toProcessCount: Long,
   processedCount: Long,
   indexedCount: Long,
