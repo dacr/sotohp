@@ -17,7 +17,7 @@ import fr.janalyse.sotohp.service.{MediaService, MediaTuple, ServiceStreamIssue}
 import fr.janalyse.sotohp.api.protocol.*
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.api.protocol.{ApiPersonCreate, ApiPersonUpdate}
-import fr.janalyse.sotohp.api.security.{SecureEndpoints, SecurityService, UserContext}
+import fr.janalyse.sotohp.api.security.{SecureEndpoints, SecurityService, TooManyAttempts, UserContext, WriteLockDisabled, WriteLockService, WrongPin}
 import fr.janalyse.sotohp.api.erahs.ErahsSyncService
 import wvlet.airframe.ulid.ULID
 import fr.janalyse.sotohp.service.model.SynchronizeAction
@@ -44,7 +44,7 @@ import java.util.UUID
 
 object ApiApp extends ZIOAppDefault {
 
-  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService & ErahsSyncService
+  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService & ErahsSyncService & WriteLockService
 
   // -------------------------------------------------------------------------------------------------------------------
 
@@ -2407,7 +2407,148 @@ object ApiApp extends ZIOAppDefault {
       )
 
   // -------------------------------------------------------------------------------------------------------------------
+  // The write lock : on top of the authentication, every write operation (POST, PUT, DELETE) needs this browser or
+  // script to be unlocked with the PIN code first, for a fixed time (security/WriteLockService). Browsers keep the
+  // token in an HttpOnly cookie, scripts send it in the X-Sotohp-Unlock header. The check itself is `writeGate`,
+  // in front of every route, so that a new write endpoint cannot be forgotten.
+  val lockEndpoint =
+    endpoint
+      .in("api")
+      .tag("Write lock")
+      .securityIn(SecureEndpoints.bearerAuth)
+      .errorOut(securityError)
+      .zServerSecurityLogic(securityLogic)
+
+  val unlockTokenIn =
+    cookie[Option[String]](WriteLockService.CookieName)
+      .schema(_.hidden(true))
+      .and(header[Option[String]](WriteLockService.HeaderName).description("the token of an unlock, for the scripts"))
+      .map((fromCookie, fromHeader) => fromCookie.filter(_.nonEmpty).orElse(fromHeader))(token => (token, None))
+
+  def unlockCookie(content: String, maxAge: Long): sttp.model.headers.CookieValueWithMeta =
+    sttp.model.headers.CookieValueWithMeta.unsafeApply(
+      value = content,
+      maxAge = Some(maxAge),
+      path = Some("/"),
+      httpOnly = true,
+      sameSite = Some(sttp.model.headers.Cookie.SameSite.Strict)
+    )
+
+  def writeLockStatus(subject: String, token: Option[String]): URIO[WriteLockService, ApiWriteLock] =
+    ZIO.serviceWithZIO[WriteLockService] { lock =>
+      if (!lock.enabled) ZIO.succeed(ApiWriteLock(enabled = false, unlocked = true, expiresAt = None))
+      else
+        ZIO
+          .foreach(token)(lock.check(_, subject))
+          .map(_.flatten)
+          .map(expiry => ApiWriteLock(enabled = true, unlocked = expiry.isDefined, expiresAt = expiry.map(_.atOffset(java.time.ZoneOffset.UTC))))
+    }
+
+  val writeLockStatusEndpoint =
+    lockEndpoint
+      .name("Write lock status")
+      .summary("Whether the write operations are accepted from this browser or script, and until when")
+      .get
+      .in("lock")
+      .in(unlockTokenIn)
+      .out(jsonBody[ApiWriteLock])
+      .serverLogic[ApiEnv](user => token => writeLockStatus(user.subject, token))
+
+  val writeUnlockEndpoint =
+    lockEndpoint
+      .name("Unlock writes")
+      .summary("Accept the write operations from this browser or script for a while, given the PIN code")
+      .description("A wrong PIN code is answered after a second; after too many in a row, nobody can unlock for a while")
+      .post
+      .in("unlock")
+      .in(jsonBody[ApiUnlock])
+      .out(setCookieOpt(WriteLockService.CookieName))
+      .out(jsonBody[ApiWriteLock])
+      .errorOutVariantPrepend(oneOfVariant(StatusCode.TooManyRequests, jsonBody[ApiTooManyAttempts].description("Too many wrong PIN codes")))
+      .errorOutVariantPrepend(oneOfVariant(StatusCode.Forbidden, jsonBody[ApiWrongPin].description("Wrong PIN code")))
+      .serverLogic[ApiEnv] { user => unlock =>
+        ZIO.serviceWithZIO[WriteLockService] { lock =>
+          if (!lock.enabled) ZIO.succeed((None, ApiWriteLock(enabled = false, unlocked = true, expiresAt = None)))
+          else
+            lock
+              .unlock(unlock.pin, user.subject)
+              .mapError {
+                case TooManyAttempts(until)              => ApiTooManyAttempts(s"Too many wrong PIN codes, try again after $until")
+                case WrongPin | WriteLockDisabled        => ApiWrongPin("Wrong PIN code")
+              }
+              .map { granted =>
+                val status = ApiWriteLock(true, true, Some(granted.expiresAt.atOffset(java.time.ZoneOffset.UTC)), Some(granted.token))
+                (Some(unlockCookie(granted.token, granted.ttl.toSeconds)), status)
+              }
+        }
+      }
+
+  val writeLockEndpoint =
+    lockEndpoint
+      .name("Lock writes")
+      .summary("Refuse the write operations from this browser again, until the next unlock")
+      .post
+      .in("lock")
+      .out(setCookieOpt(WriteLockService.CookieName))
+      .out(jsonBody[ApiWriteLock])
+      .serverLogic[ApiEnv] { user => _ =>
+        ZIO.serviceWith[WriteLockService] { lock =>
+          (Some(unlockCookie("", 0)), ApiWriteLock(enabled = lock.enabled, unlocked = !lock.enabled, expiresAt = None))
+        }
+      }
+
+  private val writeMethods: Set[zio.http.Method] = Set(zio.http.Method.POST, zio.http.Method.PUT, zio.http.Method.DELETE, zio.http.Method.PATCH)
+  private val lockPaths    = Set("/api/unlock", "/api/lock")
+
+  /** Who is asking, for the tokens are given to one user. None when the authentication fails : the route answers it. */
+  private def requestSubject(request: zio.http.Request): URIO[SecurityService, Option[String]] =
+    ApiConfig.config.orDie.flatMap { config =>
+      if (!config.auth.enabled) ZIO.some("anonymous")
+      else {
+        val bearer = request
+          .rawHeader("Authorization")
+          .map(_.stripPrefix("Bearer ").stripPrefix("bearer ").trim)
+          .orElse(request.url.queryParams.getAll("token").headOption)
+        ZIO.foreach(bearer.filter(_.nonEmpty))(SecurityService.validateToken(_).map(_.subject).option).map(_.flatten)
+      }
+    }
+
+  private val writesLockedResponse =
+    zio.http
+      .Response(
+        status = zio.http.Status.Locked,
+        body = zio.http.Body.fromString(writeToString(ApiWritesLocked("Write operations are locked, unlock them with the PIN code")))
+      )
+      .addHeader(zio.http.Header.ContentType(zio.http.MediaType.application.json))
+
+  /** In front of every route : a write operation without a valid unlock token is answered 423 Locked. */
+  val writeGate: zio.http.HandlerAspect[WriteLockService & SecurityService, Unit] =
+    zio.http.HandlerAspect.interceptIncomingHandler(
+      zio.http.Handler.fromFunctionZIO[zio.http.Request] { (request: zio.http.Request) =>
+        val path    = request.url.path.encode.stripSuffix("/")
+        val guarded = writeMethods.contains(request.method) && path.startsWith("/api/") && !lockPaths.contains(path)
+        ZIO.serviceWithZIO[WriteLockService] { lock =>
+          if (!guarded || !lock.enabled) ZIO.succeed((request, ()))
+          else
+            for {
+              subject  <- requestSubject(request)
+              token     = request.cookie(WriteLockService.CookieName).map(_.content).filter(_.nonEmpty).orElse(request.rawHeader(WriteLockService.HeaderName))
+              unlocked <- subject match {
+                            case None          => ZIO.succeed(true) // not authenticated : the route itself refuses it
+                            case Some(subject) => ZIO.foreach(token)(lock.check(_, subject)).map(_.flatten.isDefined)
+                          }
+              _        <- ZIO.unless(unlocked)(ZIO.fail(writesLockedResponse))
+            } yield (request, ())
+        }
+      }
+    )
+
+  // -------------------------------------------------------------------------------------------------------------------
   val apiRoutes = List(
+    // -------------------------
+    writeLockStatusEndpoint,
+    writeUnlockEndpoint,
+    writeLockEndpoint,
     // -------------------------
     eventsEndpoint,
     // -------------------------
@@ -2539,7 +2680,7 @@ object ApiApp extends ZIOAppDefault {
     frontRoutes <- buildFrontRoutes
     _           <- ZIO.logInfo("Front routes are ready")
     allRoutes    = apiRoutes ++ apiDocRoutes ++ frontRoutes
-    httpApp      = ZioHttpInterpreter().toHttp(allRoutes)
+    httpApp      = ZioHttpInterpreter().toHttp(allRoutes) @@ writeGate
     _           <- ZIO.logInfo("All routes are ready")
     _           <- syncStatusBroadcaster.forkDaemon
     zservice    <- Server.serve(httpApp)
@@ -2593,6 +2734,9 @@ object ApiApp extends ZIOAppDefault {
     ZIO.attempt(Files.writeString(Path.of(fileName), json, StandardCharsets.UTF_8)).unit
   }
 
+  val writeLockServiceLayer: ZLayer[Any, Throwable, WriteLockService] =
+    ZLayer.fromZIO(ApiConfig.config.map(_.writeLock)) >>> WriteLockService.live
+
   val securityServiceLayer: ZLayer[Any, Nothing, SecurityService] =
     ZLayer
       .fromZIO {
@@ -2622,6 +2766,7 @@ object ApiApp extends ZIOAppDefault {
                           MediaService.live,
                           SearchService.live,
                           securityServiceLayer,
+                          writeLockServiceLayer,
                           EventBusService.live,
                           ErahsSyncService.live,
                           serverConfigLayer,

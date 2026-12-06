@@ -10,6 +10,9 @@ header h1 { margin: 0; font-size: 1.1rem; letter-spacing: 0.03em; display: flex;
 .tabs a { background: #f3f4f6; border: 1px solid #e5e7eb; padding: 0.4rem 0.7rem; border-radius: 6px; cursor: pointer; color: inherit; text-decoration: none; }
 .tabs a.active { background: #2563eb; color: #fff; border-color: #2563eb; }
 .logout-btn { margin-left: auto; background: #ef4444; color: #fff; border: none; padding: 4px 12px; border-radius: 4px; cursor: pointer; }
+.write-lock { margin-left: auto; background: #f3f4f6; border: 1px solid #e5e7eb; padding: 0.3rem 0.6rem; border-radius: 6px; cursor: pointer; font-size: 1rem; line-height: 1; }
+.write-lock.unlocked { background: #fef3c7; border-color: #f59e0b; }
+.write-lock + .logout-btn { margin-left: 0; }
 
 main { flex: 1; position: relative; }
 /* Each route is its own page (routing replaced the old show/hide-tab mechanism), so a page just

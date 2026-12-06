@@ -6,6 +6,225 @@
     "description" : "Medias management software by @crodav"
   },
   "paths" : {
+    "/api/lock" : {
+      "get" : {
+        "tags" : [
+          "Write lock"
+        ],
+        "summary" : "Whether the write operations are accepted from this browser or script, and until when",
+        "operationId" : "Write lock status",
+        "parameters" : [
+          {
+            "name" : "X-Sotohp-Unlock",
+            "in" : "header",
+            "description" : "the token of an unlock, for the scripts",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WriteLock"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      },
+      "post" : {
+        "tags" : [
+          "Write lock"
+        ],
+        "summary" : "Refuse the write operations from this browser again, until the next unlock",
+        "operationId" : "Lock writes",
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "headers" : {
+              "Set-Cookie" : {
+                "required" : false,
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WriteLock"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
+    "/api/unlock" : {
+      "post" : {
+        "tags" : [
+          "Write lock"
+        ],
+        "summary" : "Accept the write operations from this browser or script for a while, given the PIN code",
+        "description" : "A wrong PIN code is answered after a second; after too many in a row, nobody can unlock for a while",
+        "operationId" : "Unlock writes",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Unlock"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "headers" : {
+              "Set-Cookie" : {
+                "required" : false,
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WriteLock"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Invalid value for: body",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Wrong PIN code",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "anyOf" : [
+                    {
+                      "$ref" : "#/components/schemas/ErrorWrongPin"
+                    },
+                    {
+                      "$ref" : "#/components/schemas/ErrorSecurity"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many wrong PIN codes",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorTooManyAttempts"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
     "/api/system/events" : {
       "get" : {
         "tags" : [
@@ -5919,6 +6138,30 @@
           }
         }
       },
+      "ErrorTooManyAttempts" : {
+        "title" : "ErrorTooManyAttempts",
+        "type" : "object",
+        "required" : [
+          "message"
+        ],
+        "properties" : {
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ErrorWrongPin" : {
+        "title" : "ErrorWrongPin",
+        "type" : "object",
+        "required" : [
+          "message"
+        ],
+        "properties" : {
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
       "ExposureTime" : {
         "title" : "ExposureTime",
         "type" : "object",
@@ -6887,6 +7130,41 @@
           },
           "lastRun" : {
             "$ref" : "#/components/schemas/SynchronizeRun"
+          }
+        }
+      },
+      "Unlock" : {
+        "title" : "Unlock",
+        "type" : "object",
+        "required" : [
+          "pin"
+        ],
+        "properties" : {
+          "pin" : {
+            "type" : "string"
+          }
+        }
+      },
+      "WriteLock" : {
+        "title" : "WriteLock",
+        "type" : "object",
+        "required" : [
+          "enabled",
+          "unlocked"
+        ],
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "unlocked" : {
+            "type" : "boolean"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "token" : {
+            "type" : "string"
           }
         }
       }

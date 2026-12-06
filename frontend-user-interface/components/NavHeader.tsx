@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "../lib/keycloak-auth";
 import { SyncStatusPill } from "./SyncStatusPill";
+import { WriteLockControl } from "./WriteLockControl";
 
 // next.config.ts sets trailingSlash: true, so usePathname() returns "/mosaic/" while TABS below
 // uses "/mosaic" (no slash) — an exact-match comparison against a raw pathname only ever succeeds
@@ -122,6 +123,7 @@ export function NavHeader() {
             {tab.label}
           </Link>
         ))}
+        <WriteLockControl />
         {authEnabled && (
           <button className="logout-btn" onClick={logout}>
             Logout

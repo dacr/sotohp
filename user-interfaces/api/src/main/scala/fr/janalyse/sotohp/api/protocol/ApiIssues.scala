@@ -48,3 +48,22 @@ object ApiSecurityError {
   given JsonValueCodec[ApiSecurityError] = JsonCodecMaker.make
   given Schema[ApiSecurityError]         = Schema.derived[ApiSecurityError].name(Schema.SName("ErrorSecurity"))
 }
+
+// The write lock (security/WriteLockService) : a wrong PIN code, too many of them, a write while locked
+case class ApiWrongPin(message: String) extends Exception(message) with ApiIssue
+object ApiWrongPin {
+  given JsonValueCodec[ApiWrongPin] = JsonCodecMaker.make
+  given Schema[ApiWrongPin]         = Schema.derived[ApiWrongPin].name(Schema.SName("ErrorWrongPin"))
+}
+
+case class ApiTooManyAttempts(message: String) extends Exception(message) with ApiIssue
+object ApiTooManyAttempts {
+  given JsonValueCodec[ApiTooManyAttempts] = JsonCodecMaker.make
+  given Schema[ApiTooManyAttempts]         = Schema.derived[ApiTooManyAttempts].name(Schema.SName("ErrorTooManyAttempts"))
+}
+
+case class ApiWritesLocked(message: String) extends Exception(message) with ApiIssue
+object ApiWritesLocked {
+  given JsonValueCodec[ApiWritesLocked] = JsonCodecMaker.make
+  given Schema[ApiWritesLocked]         = Schema.derived[ApiWritesLocked].name(Schema.SName("ErrorWritesLocked"))
+}

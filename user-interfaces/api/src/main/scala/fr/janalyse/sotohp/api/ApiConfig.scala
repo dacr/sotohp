@@ -23,11 +23,22 @@ case class ErahsConfig(
   maxImageSize: Int = 2560 // longest side of the uploaded photos, erahs keeps at most 2560 by default
 )
 
+// Every write operation of the API needs an unlock with this PIN code first, on top of the authentication (see
+// security/WriteLockService). No PIN code : writes are not locked.
+case class WriteLockConfig(
+  pin: Option[String] = None,
+  tokenTtlHours: Int = 12,
+  maxFailures: Int = 5,
+  lockoutMinutes: Int = 15,
+  secretFile: String = ".lmdb/sotohp-write-lock.secret"
+)
+
 case class ApiConfig(
   listeningPort: Int,
   clientResourcesPath: String,
   auth: AuthConfig = AuthConfig(),
   erahs: ErahsConfig = ErahsConfig(),
+  writeLock: WriteLockConfig = WriteLockConfig(),
   cacheMaxAgeSeconds: Int = 900
 )
 
