@@ -67,3 +67,10 @@ object ApiWritesLocked {
   given JsonValueCodec[ApiWritesLocked] = JsonCodecMaker.make
   given Schema[ApiWritesLocked]         = Schema.derived[ApiWritesLocked].name(Schema.SName("ErrorWritesLocked"))
 }
+
+// Another on-demand operation is already running (OperationsRunner) : one at a time
+case class ApiOperationBusy(message: String) extends Exception(message) with ApiIssue
+object ApiOperationBusy {
+  given JsonValueCodec[ApiOperationBusy] = JsonCodecMaker.make
+  given Schema[ApiOperationBusy]         = Schema.derived[ApiOperationBusy].name(Schema.SName("ErrorOperationBusy"))
+}

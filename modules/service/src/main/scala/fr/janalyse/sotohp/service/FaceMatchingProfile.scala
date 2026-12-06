@@ -1,4 +1,4 @@
-package fr.janalyse.sotohp.cli
+package fr.janalyse.sotohp.service
 
 import zio.Chunk
 

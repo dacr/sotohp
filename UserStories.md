@@ -357,6 +357,23 @@ Stores are the on-disk photo source directories that feed the library.
   - When a run finishes, cached lookups are invalidated so newly indexed media
     appear without a manual reload.
 
+## 11b. Settings — Faces and similarity
+
+- **As a user, I can run the heavy maintenance operations on demand** from the
+  Settings tab, once write operations are unlocked with the PIN code :
+  - **Face inference :** suggests who the unconfirmed faces are, from the faces
+    already identified (the suggestions wait in the faces review).
+  - **Face clustering :** groups visually similar faces, to name a group at once.
+  - **Photo clustering :** groups visually similar photos.
+- They run in the background, one at a time (starting another one while one
+  runs is refused), and the app stays usable meanwhile : a face confirmed or
+  ignored during an inference keeps the user's choice.
+- **As a user, I can follow and stop them :** live phase, progress bar and
+  figures while one runs, a Stop button, then the outcome of the last run
+  (completed, stopped, failed with its reason) and its figures.
+- **As a user, I can see when each was last done** — a completed run from the
+  settings or from the CLI, remembered across restarts.
+
 ---
 
 ## 12. Cross-cutting behaviours

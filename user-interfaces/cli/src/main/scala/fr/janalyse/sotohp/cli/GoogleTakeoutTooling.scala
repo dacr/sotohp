@@ -1,6 +1,5 @@
 package fr.janalyse.sotohp.cli
 
-import fr.janalyse.sotohp.cli.FaceInference.logic
 import fr.janalyse.sotohp.core.*
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.processor.NormalizeProcessor

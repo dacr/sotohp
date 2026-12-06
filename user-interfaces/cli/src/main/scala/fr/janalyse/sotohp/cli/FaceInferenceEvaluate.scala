@@ -1,5 +1,6 @@
 package fr.janalyse.sotohp.cli
 
+import fr.janalyse.sotohp.service.FaceMatchingProfile
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.search.SearchService
 import fr.janalyse.sotohp.service.MediaService
@@ -124,9 +125,9 @@ object FaceInferenceEvaluate extends CommonsCLI {
 
   def mean(values: Iterable[Double]): Double = if (values.isEmpty) Double.MaxValue else values.sum / values.size
 
-  // Same value as `FaceInference.scala`'s `bootstrapMaxFaces`, kept in sync by hand since the two files don't share a
-  // dependency - see the comment there for how it was chosen and what this run measured.
-  val bootstrapMaxFaces = 2
+  // The production value - see the comment of `service.FaceInference.bootstrapMaxFaces` for how it was chosen and what
+  // this run measured.
+  val bootstrapMaxFaces = fr.janalyse.sotohp.service.FaceInference.bootstrapMaxFaces
 
   /** What one run scores, all of it in the distance scale of one embedding model.
     *

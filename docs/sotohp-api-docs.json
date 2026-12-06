@@ -5683,6 +5683,193 @@
         ]
       }
     },
+    "/api/admin/operations" : {
+      "get" : {
+        "tags" : [
+          "Admin"
+        ],
+        "summary" : "The on-demand maintenance operations, what the running one is busy with, and when each last ran",
+        "operationId" : "List operations",
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/OperationStatus"
+                  }
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
+    "/api/admin/operations/{operation}" : {
+      "put" : {
+        "tags" : [
+          "Admin"
+        ],
+        "summary" : "Start an on-demand maintenance operation in the background : face-inference, face-clustering or media-clustering",
+        "operationId" : "Operation start",
+        "parameters" : [
+          {
+            "name" : "operation",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : ""
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Couldn't find the request resource",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResourceNotFound"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "Another operation is already running",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorOperationBusy"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      },
+      "delete" : {
+        "tags" : [
+          "Admin"
+        ],
+        "summary" : "Stop a running on-demand maintenance operation",
+        "operationId" : "Operation stop",
+        "parameters" : [
+          {
+            "name" : "operation",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : ""
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Couldn't find the request resource",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResourceNotFound"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
     "/api/system/status" : {
       "get" : {
         "tags" : [
@@ -6114,6 +6301,18 @@
           }
         }
       },
+      "ErrorOperationBusy" : {
+        "title" : "ErrorOperationBusy",
+        "type" : "object",
+        "required" : [
+          "message"
+        ],
+        "properties" : {
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
       "ErrorResourceNotFound" : {
         "title" : "ErrorResourceNotFound",
         "type" : "object",
@@ -6510,6 +6709,117 @@
             "type" : "string"
           },
           "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OperationFigure" : {
+        "title" : "OperationFigure",
+        "type" : "object",
+        "required" : [
+          "label",
+          "value"
+        ],
+        "properties" : {
+          "label" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        }
+      },
+      "OperationRun" : {
+        "title" : "OperationRun",
+        "type" : "object",
+        "required" : [
+          "startedAt",
+          "finishedAt",
+          "outcome",
+          "snapshot"
+        ],
+        "properties" : {
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "outcome" : {
+            "type" : "string"
+          },
+          "snapshot" : {
+            "$ref" : "#/components/schemas/OperationSnapshot"
+          },
+          "failure" : {
+            "type" : "string"
+          }
+        }
+      },
+      "OperationSnapshot" : {
+        "title" : "OperationSnapshot",
+        "type" : "object",
+        "required" : [
+          "phase",
+          "done",
+          "total"
+        ],
+        "properties" : {
+          "phase" : {
+            "type" : "string"
+          },
+          "done" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "figures" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OperationFigure"
+            }
+          }
+        }
+      },
+      "OperationStatus" : {
+        "title" : "OperationStatus",
+        "type" : "object",
+        "required" : [
+          "kind",
+          "title",
+          "running",
+          "stopping"
+        ],
+        "properties" : {
+          "kind" : {
+            "type" : "string"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "running" : {
+            "type" : "boolean"
+          },
+          "stopping" : {
+            "type" : "boolean"
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "snapshot" : {
+            "$ref" : "#/components/schemas/OperationSnapshot"
+          },
+          "lastRun" : {
+            "$ref" : "#/components/schemas/OperationRun"
+          },
+          "lastCompletedAt" : {
             "type" : "string",
             "format" : "date-time"
           }

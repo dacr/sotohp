@@ -371,6 +371,16 @@ main { flex: 1; position: relative; }
 .sync-last-run .sync-status-header { margin-bottom: 4px; flex-wrap: wrap; }
 .sync-problems { margin-top: 12px; font-size: 13px; }
 .sync-problems summary { cursor: pointer; font-weight: 600; }
+
+/* on-demand operations (components/OperationsSettings.tsx) */
+.op-list { display: flex; flex-direction: column; }
+.op-item { padding: 12px 0; border-top: 1px solid #e5e7eb; }
+.op-item:first-child { border-top: none; padding-top: 4px; }
+.op-item .sync-status-header { margin-bottom: 4px; flex-wrap: wrap; }
+.op-description { margin: 0 0 4px 18px; }
+.op-running, .op-last-run { margin: 6px 0 0 18px; }
+.op-last-run .sync-status-header { margin-bottom: 2px; }
+.op-figures { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; }
 .sync-problems ul { margin: 8px 0 0 0; padding-left: 18px; max-height: 320px; overflow: auto; }
 .sync-problems li { margin-bottom: 6px; }
 

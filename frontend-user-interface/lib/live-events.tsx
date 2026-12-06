@@ -42,6 +42,8 @@ function queryKeysForEvent({ entity, id }: ApiEvent): QueryKey[] {
       return id ? [] : [["faces"], ["personFaces"]];
     case "sync":
       return [["syncStatus"]];
+    case "operation": // an on-demand operation (settings) started, progressed or finished
+      return [["operations"]];
     default:
       return [];
   }

@@ -8,6 +8,7 @@ import type { SynchronizeRun, SynchronizeStatus } from "../../lib/api-client";
 import { ago, compactDuration, processingPercent, secondsSince, syncKind, syncTone } from "../../lib/sync-status";
 import { showWarning } from "../../lib/toast";
 import { OwnersSettings } from "../../components/OwnersSettings";
+import { OperationsSettings } from "../../components/OperationsSettings";
 import { StoresSettings } from "../../components/StoresSettings";
 
 const fmt = (n: number) => n.toLocaleString();
@@ -257,6 +258,7 @@ export default function SettingsPage() {
           )}
         </div>
       </div>
+      <OperationsSettings />
       <StoresSettings />
       <OwnersSettings />
     </section>

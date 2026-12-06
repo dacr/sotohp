@@ -44,6 +44,8 @@ export type Location = components["schemas"]["Location"];
 export type SynchronizeStatus = components["schemas"]["SynchronizeStatus"];
 export type SynchronizeProblem = components["schemas"]["SynchronizeProblem"];
 export type SynchronizeRun = components["schemas"]["SynchronizeRun"];
+export type OperationStatus = components["schemas"]["OperationStatus"];
+export type OperationRun = components["schemas"]["OperationRun"];
 export type ClientConfig = components["schemas"]["ApiClientConfig"];
 export type WriteLock = components["schemas"]["WriteLock"];
 
@@ -420,6 +422,18 @@ export class ApiClient {
   // Asks the running sync to stop once the media in progress is done - the status tells when it did.
   synchronizeStop(): Promise<void> {
     return this.request("/api/admin/synchronize", { method: "DELETE" });
+  }
+
+  // -- On-demand operations (face inference, face and photo clustering), one at a time -------------
+  operationList(): Promise<OperationStatus[]> {
+    return this.request("/api/admin/operations");
+  }
+  // 409 when another operation is already running
+  operationStart(kind: string): Promise<void> {
+    return this.request(`/api/admin/operations/${encodeURIComponent(kind)}`, { method: "PUT" });
+  }
+  operationStop(kind: string): Promise<void> {
+    return this.request(`/api/admin/operations/${encodeURIComponent(kind)}`, { method: "DELETE" });
   }
 
   // -- Write lock (see lib/write-lock.ts) -------------------------------------------------------

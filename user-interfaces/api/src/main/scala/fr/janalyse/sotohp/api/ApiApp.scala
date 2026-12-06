@@ -44,7 +44,7 @@ import java.util.UUID
 
 object ApiApp extends ZIOAppDefault {
 
-  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService & ErahsSyncService & WriteLockService
+  type ApiEnv = MediaService & SearchService & SecurityService & EventBusService & ErahsSyncService & WriteLockService & OperationsRunner
 
   // -------------------------------------------------------------------------------------------------------------------
 
@@ -1608,6 +1608,55 @@ object ApiApp extends ZIOAppDefault {
       }
 
   // -------------------------------------------------------------------------------------------------------------------
+  // On-demand maintenance operations (face inference, face clustering, photo clustering), one at a time, see
+  // OperationsRunner. Starting or stopping one is a write : the write gate asks for the PIN code.
+
+  val statusForApiOperationBusy = oneOfVariant(StatusCode.Conflict, jsonBody[ApiOperationBusy].description("Another operation is already running"))
+
+  private def operationKind(id: String): IO[ApiResourceNotFound, OperationKind] =
+    ZIO.fromOption(OperationKind.fromId(id)).orElseFail(ApiResourceNotFound(s"No operation $id"))
+
+  val adminOperationListEndpoint =
+    secureAdminEndpoint
+      .name("List operations")
+      .summary("The on-demand maintenance operations, what the running one is busy with, and when each last ran")
+      .get
+      .in("operations")
+      .out(jsonBody[List[ApiOperationStatus]])
+      .serverLogic[ApiEnv] { user => _ =>
+        OperationsRunner.statuses().map(_.map(ApiOperationStatus.fromStatus))
+      }
+
+  val adminOperationStartEndpoint =
+    secureAdminEndpoint
+      .name("Operation start")
+      .summary("Start an on-demand maintenance operation in the background : face-inference, face-clustering or media-clustering")
+      .put
+      .in("operations")
+      .in(path[String]("operation"))
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiOperationBusy)
+      .serverLogic[ApiEnv] { user => id =>
+        for {
+          kind <- operationKind(id)
+          busy <- OperationsRunner.start(kind)
+          _    <- ZIO.foreachDiscard(busy)(running => ZIO.fail(ApiOperationBusy(s"${running.title} is already running")))
+        } yield ()
+      }
+
+  val adminOperationStopEndpoint =
+    secureAdminEndpoint
+      .name("Operation stop")
+      .summary("Stop a running on-demand maintenance operation")
+      .delete
+      .in("operations")
+      .in(path[String]("operation"))
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .serverLogic[ApiEnv] { user => id =>
+        operationKind(id).flatMap(OperationsRunner.stop)
+      }
+
+  // -------------------------------------------------------------------------------------------------------------------
   val personListLogic: ZStream[MediaService, Throwable, ApiPerson] = {
     MediaService
       .personList()
@@ -2625,6 +2674,9 @@ object ApiApp extends ZIOAppDefault {
     adminSynchronizeEndpoint,
     adminSynchronizeStatusEndpoint,
     adminSynchronizeStopEndpoint,
+    adminOperationListEndpoint,
+    adminOperationStartEndpoint,
+    adminOperationStopEndpoint,
     // -------------------------
     serviceStatusEndpoint,
     serviceInfoEndpoint,
@@ -2769,6 +2821,7 @@ object ApiApp extends ZIOAppDefault {
                           writeLockServiceLayer,
                           EventBusService.live,
                           ErahsSyncService.live,
+                          OperationsRunner.live,
                           serverConfigLayer,
                           Server.live,
                           Scope.default
