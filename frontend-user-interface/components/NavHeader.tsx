@@ -24,8 +24,6 @@ const TABS = [
   { href: "/portfolios", label: "Portfolios" },
   { href: "/map", label: "Map" },
   { href: "/persons", label: "Persons" },
-  { href: "/owners", label: "Owners" },
-  { href: "/stores", label: "Stores" },
   { href: "/settings", label: "Settings" },
 ];
 

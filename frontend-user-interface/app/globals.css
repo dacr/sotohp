@@ -227,6 +227,7 @@ main { flex: 1; position: relative; }
 
 /* Modal styles */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+.modal-overlay.on-top { z-index: 1500; }
 .modal { width: min(900px, 96vw); max-height: 90vh; background: #fff; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.35); overflow: hidden; display: flex; flex-direction: column; }
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #f3f4f6; border-bottom: 1px solid #e5e7eb; }
 .modal .content { padding: 12px 14px; overflow: auto; }
@@ -323,6 +324,8 @@ main { flex: 1; position: relative; }
 .settings-card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); max-width: 920px; margin: 0.75rem; }
 .settings-card h3 { margin: 0 0 6px 0; font-size: 18px; }
 .settings-card .muted { margin: 0 0 10px 0; }
+.settings-card .list-actions { position: static; padding: 0 0 0.5rem 0; border-bottom: none; background: none; }
+.settings-card .list { margin: 0; }
 .settings-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .settings-controls .checkbox { display: inline-flex; align-items: center; gap: 8px; }
 .settings-controls .inline-input { display: inline-flex; align-items: center; gap: 6px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 4px 8px; }
