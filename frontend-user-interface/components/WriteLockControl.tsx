@@ -4,6 +4,7 @@
 // writes are refused, 🔓 while they are accepted, until the time the unlock ends. The dialog opens from the button,
 // or by itself when a write is refused, which is then made again once unlocked.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { UnlockRefusedError, type WriteLock } from "../lib/api-client";
 import { useAuth } from "../lib/keycloak-auth";
 import { showError, showSuccess } from "../lib/toast";
@@ -105,8 +106,10 @@ export function WriteLockControl() {
           🔒
         </button>
       )}
-      {asking && (
-        <Modal title="Unlock the modifications" onClose={() => close(false)} onSave={unlock} saveLabel="Unlock" saveDisabled={busy || !pin.trim()} widthCss="320px">
+      {asking &&
+        // at the end of the page and above the other modals : the save of an open modal is what asks for it
+        createPortal(
+        <Modal title="Unlock the modifications" onClose={() => close(false)} onSave={unlock} saveLabel="Unlock" saveDisabled={busy || !pin.trim()} widthCss="320px" onTop>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -126,8 +129,9 @@ export function WriteLockControl() {
             />
             {error && <p style={{ color: "#dc2626", marginBottom: 0 }}>{error}</p>}
           </form>
-        </Modal>
-      )}
+        </Modal>,
+          document.body
+        )}
     </>
   );
 }

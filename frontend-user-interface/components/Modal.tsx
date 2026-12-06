@@ -20,6 +20,9 @@ export interface ModalProps {
   headerExtra?: ReactNode; // extra action buttons in the header, before the close button
   footerExtra?: ReactNode; // extra footer buttons (e.g. a destructive "Remove"), before Cancel/Save
   widthCss?: string;
+  // above any other open modal (the PIN code dialog, opened by a save from another modal) : drawn over it, and given
+  // Escape / Ctrl+Enter first, so that they do not also close or save the modal underneath
+  onTop?: boolean;
 }
 
 export function Modal({
@@ -34,6 +37,7 @@ export function Modal({
   headerExtra,
   footerExtra,
   widthCss,
+  onTop = false,
 }: ModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
@@ -61,10 +65,14 @@ export function Modal({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onCloseRef.current();
-      else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleSaveRef.current();
+      const close = e.key === "Escape";
+      const save = (e.ctrlKey || e.metaKey) && e.key === "Enter";
+      // a modal on top listens before the others (capture phase) and keeps these keys to itself
+      if (onTop && (close || save)) e.stopImmediatePropagation();
+      if (close) onCloseRef.current();
+      else if (save) handleSaveRef.current();
     }
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, onTop);
     // Give the dialog itself focus only when nothing inside it already took it: React applies a
     // child's autoFocus during the layout phase, i.e. before this passive effect runs, so focusing
     // unconditionally here would pull focus straight back out of the field a modal asked to start
@@ -73,13 +81,13 @@ export function Modal({
     if (!(active instanceof HTMLElement) || !modalRef.current?.contains(active)) {
       modalRef.current?.focus({ preventScroll: true });
     }
-    return () => document.removeEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey, onTop);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <div
-      className="modal-overlay"
+      className={onTop ? "modal-overlay on-top" : "modal-overlay"}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
