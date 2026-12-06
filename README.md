@@ -114,6 +114,25 @@ User configuration is done through environment variables, the main ones are:
 |                                            |                                                                 |                         |
 | `PHOTOS_LISTENING_PORT`                    | Web server and API listening port                               | `8080`                  |
 
+## NixOS service
+
+`nix build` gives the API with its web user interface, `nixosModules.default` runs it as a service :
+
+```nix
+imports = [ inputs.sotohp.nixosModules.default ];
+services.sotohp = {
+  enable = true;
+  user = "me";                            # it reads the photos
+  dataDirectory = "/var/lib/sotohp";      # lmdb/ (database) and cache/ (miniatures, normalized...)
+  environment.PHOTOS_AUTH_ENABLED = "false";
+  environmentFile = "/run/secrets/sotohp"; # PHOTOS_ELASTIC_PASSWORD, PHOTOS_ERAHS_TOKEN...
+};
+```
+
+The libraries of the build are fetched once with a fixed hash : after a change of `build.mill`, `nix build .#deps`
+prints the new `outputHash`, and after one of `package-lock.json`, `nix build .#ui` the new `npmDepsHash`, to set in
+[flake.nix](flake.nix).
+
 ## Docker demo container quick start
 
 ```
