@@ -10,7 +10,7 @@ import type * as Leaflet from "leaflet";
 import type { Media, MediaLocation } from "../../lib/api-client";
 import { useAuth } from "../../lib/keycloak-auth";
 import { fixLeafletDefaultIcon } from "../../lib/leaflet-fix-icons";
-import { getCachedMapLocations, setCachedMapLocations } from "../../lib/map-cache";
+import { getCachedMapLocations, getSavedMapView, saveMapView, setCachedMapLocations } from "../../lib/map-cache";
 import { displayRotationDegrees, rotatedImageBox } from "../../lib/orientation";
 
 const MARKER_BATCH_SIZE = 200;
@@ -211,8 +211,15 @@ function MapPageContent() {
       if (disposed || !mapDivRef.current) return;
       const focus = focusRef.current;
       const map = L.map(mapDivRef.current);
+      // A deep link wins; otherwise come back to wherever the user left the map last time.
+      const saved = getSavedMapView();
       if (focus && focus.lat !== null && focus.lon !== null) map.setView([focus.lat, focus.lon], FOCUS_ZOOM);
+      else if (saved) map.setView([saved.lat, saved.lon], saved.zoom);
       else map.setView([20, 0], 2);
+      map.on("moveend", () => {
+        const c = map.getCenter();
+        saveMapView({ lat: c.lat, lon: c.lng, zoom: map.getZoom() });
+      });
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(map);
       const cluster = (L as unknown as { markerClusterGroup: () => Leaflet.MarkerClusterGroup }).markerClusterGroup();
       map.addLayer(cluster);
