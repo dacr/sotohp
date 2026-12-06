@@ -252,8 +252,10 @@ class ErahsSyncServiceLive(
       publishable   = portfolio.assets.filter(asset => originals.get(asset.originalId).flatten.exists(_.original.kind == MediaKind.Photo))
       wantedKeys    = publishable.map(assetKeyOf).toSet
       remoteNames   = remote.items.map(_.name).toSet
-      // pictures deleted on the erahs side get uploaded again, the ones of removed or re-cropped assets are dropped
-      known         = initial.items.filter(item => remoteNames(item.name) && wantedKeys(item.assetKey)).groupBy(_.assetKey).view.mapValues(_.head).toMap
+      // pictures deleted on the erahs side get uploaded again, the ones of removed or re-cropped assets are dropped ;
+      // the keys stored with the decimal commas of a French locale are read in the decimal-point form
+      storedItems   = initial.items.map(item => item.copy(assetKey = AssetImaging.normalizedAssetKey(item.assetKey)))
+      known         = storedItems.filter(item => remoteNames(item.name) && wantedKeys(item.assetKey)).groupBy(_.assetKey).view.mapValues(_.head).toMap
       missing       = publishable.filterNot(asset => known.contains(assetKeyOf(asset))).distinctBy(assetKeyOf)
       uploaded     <- ZIO.foldLeft(missing)(known) { (acc, asset) =>
                         for {

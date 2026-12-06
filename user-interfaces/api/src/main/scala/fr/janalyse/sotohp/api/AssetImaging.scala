@@ -23,11 +23,28 @@ object AssetImaging {
   def validBox(box: Option[BoundingBox]): Option[BoundingBox] =
     box.filter(b => b.width.value > 0d && b.height.value > 0d)
 
-  /** Stable text of a crop box, identifying it in cache keys. */
+  /** Stable text of a crop box, identifying it in cache keys and in the keys of the pictures published to erahs.
+    *
+    * Always with a decimal point, whatever the locale of the system : formatted with the default locale, a French one
+    * gave decimal commas, so that the same box got another signature once run with another locale, and every cropped
+    * picture of the erahs albums was taken for a new one, uploaded again.
+    */
   def boxSignature(box: Option[BoundingBox]): String =
     validBox(box)
-      .map(b => f"${b.x.value}%.5f,${b.y.value}%.5f,${b.width.value}%.5f,${b.height.value}%.5f")
+      .map(b => Seq(b.x.value, b.y.value, b.width.value, b.height.value).map(v => String.format(java.util.Locale.ROOT, "%.5f", v)).mkString(","))
       .getOrElse("full")
+
+  /** A key made by [[boxSignature]] in the decimal-point form, those of the French locale (decimal commas,
+    * `id:0,12345,0,00000,0,50000,0,25000`) included : its 8 parts are the 4 numbers.
+    */
+  def normalizedAssetKey(key: String): String =
+    key.split(":", 2) match {
+      case Array(id, signature) =>
+        val parts = signature.split(",")
+        if (parts.length == 8) s"$id:${parts.grouped(2).map(_.mkString(".")).mkString(",")}"
+        else key
+      case _                    => key
+    }
 
   def crop(upright: BufferedImage, box: Option[BoundingBox]): BufferedImage =
     validBox(box) match {
