@@ -1,6 +1,7 @@
 package fr.janalyse.sotohp.cli
 
 import fr.janalyse.sotohp.model.*
+import fr.janalyse.sotohp.processor.CaptionProcessor
 import fr.janalyse.sotohp.search.{SearchService, SearchServiceConfig}
 import fr.janalyse.sotohp.service.{MediaService, MediaTuple, ServiceUnavailableIssue}
 import zio.*
@@ -174,6 +175,7 @@ object ComputeCaptions extends CommonsCLI {
                           else if (noIndex) "Search index left untouched (--no-index)"
                           else "Search index left untouched (search engine disabled in configuration)"
                         )
+      _              <- CaptionProcessor.allocate().flatMap(_.warmUp()).ignore // the model loaded before the first photo
       startedAt      <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
       captionedRef   <- Ref.make(0)
       doneRef        <- Ref.make(0)

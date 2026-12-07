@@ -77,6 +77,13 @@ class CaptionProcessor(config: CaptionerConfig) extends Processor {
 
   override def close(): Unit = ()
 
+  /** Loads the vision model ahead of a batch of captions (see [[LocalAiModels]]). LocalAI only, i.e.
+    * the "openai" api : Ollama loads on first use. Never fails.
+    */
+  def warmUp(): UIO[Boolean] =
+    if (!enabled || config.api != CaptionerConfig.openaiApi) ZIO.succeed(false)
+    else LocalAiModels.ensureLoaded(config.baseUrl, config.model, Duration.ofSeconds(config.timeoutSeconds.toLong.max(1)))
+
   private def jpegBytes(original: Original): IO[CoreIssue, Array[Byte]] = {
     if (config.maxImageSize <= 0)
       getOriginalBestInputFileForProcessors(original)
@@ -192,9 +199,10 @@ class CaptionProcessor(config: CaptionerConfig) extends Processor {
   private val quotedPattern = "«[^«»]*»|“[^“”]*”|\"[^\"]*\"".r
   // Empty quotes, which the model writes when there is no text to transcribe, with the space before them.
   private val emptyQuotes   = "[\\p{Z}\\s]*(«[\\p{Z}\\s]*»|“[\\p{Z}\\s]*”|\"[\\p{Z}\\s]*\")".r
-  // "Aucun texte n'est visible sur la photo." - says nothing about the photo.
+  // "Aucun texte n'est visible sur la photo.", "Aucune inscription n’est visible." - say nothing about
+  // the photo. Newer models write the typographic apostrophe.
   private val noTextSentence =
-    "(?i)^(aucun texte|il n'y a (pas de|aucun) texte|pas de texte|le texte visible|no (visible )?text|there is no (visible )?text).*".r
+    "(?i)^(aucune? (texte|inscription)|il n['’]y a (pas de|aucune?) (texte|inscription)|pas de texte|le texte visible|no (visible )?text|there is no (visible )?text).*".r
   // Room kept for the transcriptions appended after the description.
   private val maxTranscriptionChars = 200
 

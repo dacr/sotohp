@@ -2560,6 +2560,13 @@ class MediaServiceLive private (
     * engine by groups, which also marks them synchronized. A stop request lets the media in progress
     * finish and the group being built get published, a later run takes care of the others.
     */
+  /** Loads the models of the remote processors (face features, captions) on their server before the
+    * first photo, rather than letting it pay the cold start. Best effort : never fails the sync.
+    */
+  private def synchronizeWarmUp: UIO[Unit] =
+    processors.faceFeatures.flatMap(_.warmUp()).ignore *>
+      processors.caption.flatMap(_.warmUp()).ignore
+
   private def synchronizeProcess(toProcess: Chunk[OriginalId], stop: Promise[Nothing, Unit]): IO[ServiceIssue, Unit] = {
     def load(originalId: OriginalId): IO[ServiceIssue, Option[(media: Media, state: State)]] =
       for {
@@ -2576,6 +2583,7 @@ class MediaServiceLive private (
 
     for {
       breaker   <- Ref.make(Map.empty[String, Int]) // per run : a new sync tries the remote servers again
+      _         <- synchronizeWarmUp.when(toProcess.nonEmpty) // before the clock starts, not to skew the ETA
       now       <- Clock.currentDateTime
       nowMillis <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
       _         <- synchronizeCompletionsRef.set(Chunk.single(nowMillis))

@@ -44,6 +44,9 @@ trait FaceFeaturesProcessor extends Processor {
     */
   def modelTag: Option[String]
 
+  /** Loads the engine's model ahead of a batch, when it is served remotely. Never fails. */
+  def warmUp(): UIO[Boolean] = ZIO.succeed(false)
+
   /** The image the faces boxes are cut from when the caller doesn't provide one. */
   protected def loadImage(original: Original): IO[CoreIssue, BufferedImage]
 
@@ -252,6 +255,9 @@ class LocalAIFaceFeaturesProcessor(config: FaceFeaturesConfig) extends FaceFeatu
       .build()
 
   override def close(): Unit = ()
+
+  override def warmUp(): UIO[Boolean] =
+    LocalAiModels.ensureLoaded(config.baseUrl, config.model, Duration.ofSeconds(config.timeoutSeconds.toLong.max(1)))
 
   /** Full-resolution original turned by its EXIF orientation - the frame the normalized rendition,
     * hence the stored boxes, are expressed in. Falls back to the rendition if the original can't

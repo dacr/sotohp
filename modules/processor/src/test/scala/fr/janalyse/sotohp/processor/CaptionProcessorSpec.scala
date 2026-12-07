@@ -120,6 +120,12 @@ object CaptionProcessorSpec extends BaseSpecDefault with TestDatasets {
         processor
           .tidy("Deux jeunes personnes discutent dans l'eau peu profonde d'une plage. Aucun texte n'est visible sur la photo.")
           .contains("Deux jeunes personnes discutent dans l'eau peu profonde d'une plage."),
+        processor
+          .tidy("Des branches de pins encadrent une étendue d'eau calme. Aucune inscription ou texte n'est visible sur l'image.")
+          .contains("Des branches de pins encadrent une étendue d'eau calme."),
+        processor
+          .tidy("Une fourche rouillée se dresse dans une clairière. Il n’y a pas de texte lisible sur la photo.")
+          .contains("Une fourche rouillée se dresse dans une clairière."),
         // an answer cut by the token cap in the middle of a sentence keeps its finished sentences
         processor
           .tidy("Cinq danseuses en robes rouges sont alignées sur une scène. Elles sont pieds nus et adoptent des poses")

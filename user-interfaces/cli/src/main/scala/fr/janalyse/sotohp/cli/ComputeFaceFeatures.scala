@@ -86,6 +86,7 @@ object ComputeFaceFeatures extends CommonsCLI {
                            limit.map(count => s", at most $count").getOrElse("") +
                            s", parallelism $parallelism"
                        )
+      _             <- FaceFeaturesProcessor.allocate().flatMap(_.warmUp()).ignore.unless(dryRun) // the model loaded before the first photo
       startedAt     <- Clock.nanoTime
       doneRef       <- Ref.make(0)
       failedRef     <- Ref.make(0)
