@@ -116,25 +116,30 @@ User configuration is done through environment variables, the main ones are:
 |                                            |                                                                 |                         |
 | `PHOTOS_LISTENING_PORT`                    | Web server and API listening port                               | `8080`                  |
 |                                            |                                                                 |                         |
-| `PHOTOS_WRITE_PIN`                         | PIN code unlocking the write operations, none : not locked      |                         |
+| `PHOTOS_WRITE_LOCK_ENABLED`                | Write operations locked by the PIN code                         | `true`                  |
 | `PHOTOS_WRITE_TOKEN_TTL_HOURS`             | How long an unlock lasts                                        | `12`                    |
 | `PHOTOS_WRITE_MAX_FAILURES`                | Wrong PIN codes in a row before unlocks are refused for a while | `5`                     |
 | `PHOTOS_WRITE_LOCKOUT_MINUTES`             | How long unlocks are then refused                               | `15`                    |
-| `PHOTOS_WRITE_SECRET_FILE`                 | Key signing the unlocks, created at first start                 | next to the database    |
+| `PHOTOS_WRITE_ATTEMPTS_PER_MINUTE`         | PIN code attempts accepted in a minute, right or wrong          | `10`                    |
+| `PHOTOS_WRITE_STATE_FILE`                  | PIN code (hashed) and key signing the unlocks                   | next to the database    |
 
 ## Write lock
 
-With `PHOTOS_WRITE_PIN` set, every write operation of the API (`POST`, `PUT`, `DELETE`, synchronizations included) is
-refused (`423 Locked`) until the browser or the script is unlocked with that PIN code, for a fixed time, on top of the
-authentication when it is enabled. Reading stays open.
+Every write operation of the API (`POST`, `PUT`, `DELETE`, synchronizations included) is refused (`423 Locked`) until
+the browser or the script is unlocked with the PIN code, for a fixed time, on top of the authentication when it is
+enabled. Reading stays open.
 
 - In the web interface, the 🔒 button of the header unlocks (🔓 until when, click to lock again), and a refused
   modification asks for the PIN code by itself, then is made again.
 - `POST /api/unlock` with `{"pin": "..."}` gives the unlock : an HttpOnly cookie for browsers, and a `token` that
   scripts send back in the `X-Sotohp-Unlock` header. `POST /api/lock` ends it, `GET /api/lock` tells the current state.
-- An unlock is signed by the server (HMAC, with a key kept in `PHOTOS_WRITE_SECRET_FILE`), given to one user and expires
-  : nothing is kept between the requests. Deleting the key file locks every browser again.
-- A wrong PIN code is answered after a second; after 5 in a row, nobody can unlock for 15 minutes.
+- The PIN code is `0000` at first start : the *PIN code* section of the settings changes it (`PUT /api/lock/pin` with
+  `{"current": "...", "next": "..."}`), and says so while it is still `0000`. It is kept hashed (PBKDF2-SHA256, salted)
+  in `PHOTOS_WRITE_STATE_FILE`, with the key signing the unlocks. A change locks every other browser again.
+- An unlock is signed (HMAC) with that key, given to one user and expires : nothing is kept between the requests.
+  Deleting the state file brings `0000` back and locks every browser, for a forgotten PIN code.
+- The attempts are limited : a wrong PIN code is answered after a second, at most 10 attempts are accepted in a minute,
+  and 5 wrong ones in a row stop them all for 15 minutes.
 
 ## NixOS service
 

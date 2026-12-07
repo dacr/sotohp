@@ -12,6 +12,10 @@ header h1 { margin: 0; font-size: 1.1rem; letter-spacing: 0.03em; display: flex;
 .logout-btn { margin-left: auto; background: #ef4444; color: #fff; border: none; padding: 4px 12px; border-radius: 4px; cursor: pointer; }
 .write-lock { margin-left: auto; background: #f3f4f6; border: 1px solid #e5e7eb; padding: 0.3rem 0.6rem; border-radius: 6px; cursor: pointer; font-size: 1rem; line-height: 1; }
 .write-lock.unlocked { background: #fef3c7; border-color: #f59e0b; }
+.write-lock.default-pin { background: #fee2e2; border-color: #dc2626; }
+.pin-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.pin-form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.pin-form input { width: 160px; }
 .write-lock + .logout-btn { margin-left: 0; }
 
 main { flex: 1; position: relative; }

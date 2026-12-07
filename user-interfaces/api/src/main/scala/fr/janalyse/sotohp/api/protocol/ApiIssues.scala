@@ -68,6 +68,12 @@ object ApiWritesLocked {
   given Schema[ApiWritesLocked]         = Schema.derived[ApiWritesLocked].name(Schema.SName("ErrorWritesLocked"))
 }
 
+case class ApiInvalidPin(message: String) extends Exception(message) with ApiIssue
+object ApiInvalidPin {
+  given JsonValueCodec[ApiInvalidPin] = JsonCodecMaker.make
+  given Schema[ApiInvalidPin]         = Schema.derived[ApiInvalidPin].name(Schema.SName("ErrorInvalidPin"))
+}
+
 // Another on-demand operation is already running (OperationsRunner) : one at a time
 case class ApiOperationBusy(message: String) extends Exception(message) with ApiIssue
 object ApiOperationBusy {

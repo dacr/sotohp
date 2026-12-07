@@ -8,6 +8,7 @@ import type { SynchronizeRun, SynchronizeStatus } from "../../lib/api-client";
 import { ago, compactDuration, processingPercent, secondsSince, syncKind, syncTone } from "../../lib/sync-status";
 import { showWarning } from "../../lib/toast";
 import { OwnersSettings } from "../../components/OwnersSettings";
+import { PinCodeSettings } from "../../components/PinCodeSettings";
 import { OperationsSettings } from "../../components/OperationsSettings";
 import { StoresSettings } from "../../components/StoresSettings";
 
@@ -261,6 +262,7 @@ export default function SettingsPage() {
       <OperationsSettings />
       <StoresSettings />
       <OwnersSettings />
+      <PinCodeSettings />
     </section>
   );
 }

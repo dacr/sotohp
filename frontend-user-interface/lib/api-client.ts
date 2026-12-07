@@ -440,12 +440,13 @@ export class ApiClient {
   writeLockStatus(): Promise<WriteLock> {
     return this.request("/api/lock");
   }
-  async unlockWrites(pin: string): Promise<WriteLock> {
+  // the PIN code calls : a refusal (wrong PIN code, too many attempts, unsuitable new PIN code) carries its reason
+  private async pinRequest(path: string, method: string, body: unknown): Promise<WriteLock> {
     const token = await this.ensureToken();
     const headers = new Headers({ "Content-Type": "application/json" });
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    const res = await fetch(this.baseURL + "/api/unlock", { method: "POST", headers, body: JSON.stringify({ pin }) });
-    if (res.status === 403 || res.status === 429) {
+    const res = await fetch(this.baseURL + path, { method, headers, body: JSON.stringify(body) });
+    if (res.status === 400 || res.status === 403 || res.status === 429) {
       const message = await res
         .json()
         .then((body: { message?: string }) => body.message)
@@ -454,6 +455,13 @@ export class ApiClient {
     }
     if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
     return (await res.json()) as WriteLock;
+  }
+  unlockWrites(pin: string): Promise<WriteLock> {
+    return this.pinRequest("/api/unlock", "POST", { pin });
+  }
+  // a new PIN code : the other browsers are locked again, this one stays unlocked
+  changeWritePin(current: string, next: string): Promise<WriteLock> {
+    return this.pinRequest("/api/lock/pin", "PUT", { current, next });
   }
   lockWrites(): Promise<WriteLock> {
     return this.request("/api/lock", { method: "POST" });

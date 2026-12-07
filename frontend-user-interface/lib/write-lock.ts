@@ -29,3 +29,15 @@ export function askUnlock(): Promise<boolean> {
   if (!pending) pending = asker().finally(() => (pending = null));
   return pending;
 }
+
+// the PIN code changed from the settings : the header shows the new state of the lock
+const changeListeners = new Set<() => void>();
+
+export function onWriteLockChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
+
+export function writeLockChanged() {
+  changeListeners.forEach((listener) => listener());
+}

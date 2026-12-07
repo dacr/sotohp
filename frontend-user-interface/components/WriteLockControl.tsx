@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { UnlockRefusedError, type WriteLock } from "../lib/api-client";
 import { useAuth } from "../lib/keycloak-auth";
 import { showError, showSuccess } from "../lib/toast";
-import { setUnlockAsker } from "../lib/write-lock";
+import { onWriteLockChanged, setUnlockAsker } from "../lib/write-lock";
 import { Modal } from "./Modal";
 
 function timeOf(iso: string | undefined): string {
@@ -33,6 +33,8 @@ export function WriteLockControl() {
   }, [api]);
 
   useEffect(refresh, [refresh]);
+  // the PIN code changed from the settings
+  useEffect(() => onWriteLockChanged(refresh), [refresh]);
 
   // the unlock ends by itself : shown locked again at that time
   useEffect(() => {
@@ -98,7 +100,12 @@ export function WriteLockControl() {
   return (
     <>
       {status.unlocked ? (
-        <button type="button" className="write-lock unlocked" onClick={lock} title={`Modifications allowed until ${timeOf(status.expiresAt)} - click to lock them`}>
+        <button
+          type="button"
+          className={status.defaultPin ? "write-lock unlocked default-pin" : "write-lock unlocked"}
+          onClick={lock}
+          title={`Modifications allowed until ${timeOf(status.expiresAt)} - click to lock them${status.defaultPin ? " (the PIN code is still 0000 : change it in Settings)" : ""}`}
+        >
           🔓
         </button>
       ) : (
@@ -117,6 +124,11 @@ export function WriteLockControl() {
             }}
           >
             <p style={{ marginTop: 0 }}>Enter the PIN code to allow modifications from this browser.</p>
+            {status.defaultPin && (
+              <p style={{ color: "#92400e" }}>
+                The PIN code is still <code>0000</code> : change it in <a href="/settings/#pin">Settings</a> once unlocked.
+              </p>
+            )}
             <input
               type="password"
               inputMode="numeric"

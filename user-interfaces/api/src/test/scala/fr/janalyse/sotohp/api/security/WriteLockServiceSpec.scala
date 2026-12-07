@@ -4,46 +4,56 @@ import fr.janalyse.sotohp.api.WriteLockConfig
 import zio.*
 import zio.test.*
 
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
 
 object WriteLockServiceSpec extends ZIOSpecDefault {
 
-  def lockWith(pin: Option[String]): ZIO[Scope, Throwable, WriteLockService] =
-    for {
-      dir     <- ZIO.acquireRelease(ZIO.attemptBlocking(Files.createTempDirectory("sotohp-write-lock")))(dir =>
-                   ZIO.attemptBlocking(Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_))).orDie
-                 )
-      config   = WriteLockConfig(pin = pin, tokenTtlHours = 12, maxFailures = 3, lockoutMinutes = 15, secretFile = dir.resolve("key").toString)
-      service <- WriteLockService.live.build.provideSome[Scope](ZLayer.succeed(config)).map(_.get)
-    } yield service
+  def directory: ZIO[Scope, Throwable, Path] =
+    ZIO.acquireRelease(ZIO.attemptBlocking(Files.createTempDirectory("sotohp-write-lock")))(dir =>
+      ZIO.attemptBlocking(Files.walk(dir).sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_))).orDie
+    )
+
+  def configIn(dir: Path, enabled: Boolean = true) =
+    WriteLockConfig(enabled = enabled, tokenTtlHours = 12, maxFailures = 3, lockoutMinutes = 15, attemptsPerMinute = 10, stateFile = dir.resolve("lock.json").toString)
+
+  def lockWith(config: WriteLockConfig): ZIO[Scope, Throwable, WriteLockService] =
+    WriteLockService.live.build.provideSome[Scope](ZLayer.succeed(config)).map(_.get)
+
+  def lock(enabled: Boolean = true): ZIO[Scope, Throwable, WriteLockService] = directory.flatMap(dir => lockWith(configIn(dir, enabled)))
 
   // the wrong PIN codes are answered after a second : the clock is moved forward for them
   def unlockWrong(lock: WriteLockService, subject: String = "alice"): UIO[Exit[WriteLockIssue, WriteLockToken]] =
     for {
-      fiber  <- lock.unlock("0000", subject).exit.fork
+      fiber  <- lock.unlock("9999", subject).exit.fork
       _      <- TestClock.adjust(1.second)
       result <- fiber.join
     } yield result
 
+  def tooMany(exit: Exit[WriteLockIssue, WriteLockToken]): Boolean = exit match {
+    case Exit.Failure(cause) => cause.failureOption.exists { case PinIssue(TooManyAttempts(_)) => true; case _ => false }
+    case _                   => false
+  }
+
   override def spec = suite("WriteLockServiceSpec")(
-    test("without PIN code, writes are not locked") {
+    test("disabled, writes are not locked") {
       for {
-        lock   <- lockWith(None)
-        unlock <- lock.unlock("1234", "alice").exit
+        lock   <- lock(enabled = false)
+        unlock <- lock.unlock("0000", "alice").exit
       } yield assertTrue(!lock.enabled, unlock == Exit.fail(WriteLockDisabled))
     },
-    test("the right PIN code gives a token valid for the user it was given to only") {
+    test("the PIN code is 0000 at first start, and gives a token for the user it was given to only") {
       for {
-        lock      <- lockWith(Some("1234"))
-        granted   <- lock.unlock(" 1234 ", "alice")
+        lock      <- lock()
+        isDefault <- lock.isDefaultPin
+        granted   <- lock.unlock(" 0000 ", "alice")
         forAlice  <- lock.check(granted.token, "alice")
         forBob    <- lock.check(granted.token, "bob")
-      } yield assertTrue(lock.enabled, forAlice.contains(granted.expiresAt), forBob.isEmpty, granted.ttl == 12.hours)
+      } yield assertTrue(lock.enabled, isDefault, forAlice.contains(granted.expiresAt), forBob.isEmpty, granted.ttl == 12.hours)
     },
     test("a token stops working once expired") {
       for {
-        lock    <- lockWith(Some("1234"))
-        granted <- lock.unlock("1234", "alice")
+        lock    <- lock()
+        granted <- lock.unlock("0000", "alice")
         _       <- TestClock.adjust(11.hours)
         before  <- lock.check(granted.token, "alice")
         _       <- TestClock.adjust(2.hours)
@@ -52,40 +62,48 @@ object WriteLockServiceSpec extends ZIOSpecDefault {
     },
     test("a changed token is refused") {
       for {
-        lock     <- lockWith(Some("1234"))
-        granted  <- lock.unlock("1234", "alice")
-        Array(payload, signature) = granted.token.split('.'): @unchecked
+        lock     <- lock()
+        granted  <- lock.unlock("0000", "alice")
+        Array(_, signature) = granted.token.split('.'): @unchecked
         forged    = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString("v1|99999999999|alice".getBytes)
         tampered <- lock.check(s"$forged.$signature", "alice")
         garbage  <- lock.check("not-a-token", "alice")
       } yield assertTrue(tampered.isEmpty, garbage.isEmpty)
     },
-    test("a wrong PIN code is refused, too many of them stop every unlock for a while") {
+    test("changing the PIN code ends the other unlocks and keeps the one of its author") {
       for {
-        lock     <- lockWith(Some("1234"))
-        first    <- unlockWrong(lock)
-        second   <- unlockWrong(lock)
-        third    <- unlockWrong(lock)
-        right    <- lock.unlock("1234", "alice").exit
-        _        <- TestClock.adjust(16.minutes)
-        later    <- lock.unlock("1234", "alice").exit
-      } yield assertTrue(
-        first == Exit.fail(WrongPin),
-        second == Exit.fail(WrongPin),
-        third match { case Exit.Failure(cause) => cause.failureOption.exists(_.isInstanceOf[TooManyAttempts]); case _ => false },
-        right match { case Exit.Failure(cause) => cause.failureOption.exists(_.isInstanceOf[TooManyAttempts]); case _ => false },
-        later.isSuccess
-      )
+        lock      <- lock()
+        bobs      <- lock.unlock("0000", "bob")
+        alices    <- lock.changePin("0000", "271828", "alice")
+        bobAfter  <- lock.check(bobs.token, "bob")
+        alice     <- lock.check(alices.token, "alice")
+        isDefault <- lock.isDefaultPin
+        newPin    <- lock.unlock("271828", "bob").exit
+      } yield assertTrue(bobAfter.isEmpty, alice.isDefined, !isDefault, newPin.isSuccess)
     },
-    test("the signing key is kept : a token survives a restart") {
+    test("too many wrong PIN codes in a row stop every unlock for a while") {
       for {
-        dir     <- ZIO.attemptBlocking(Files.createTempDirectory("sotohp-write-lock"))
-        config   = WriteLockConfig(pin = Some("1234"), secretFile = dir.resolve("key").toString)
-        first   <- WriteLockService.live.build.provideSome[Scope](ZLayer.succeed(config)).map(_.get)
-        granted <- first.unlock("1234", "alice")
-        second  <- WriteLockService.live.build.provideSome[Scope](ZLayer.succeed(config)).map(_.get)
+        lock   <- lock()
+        first  <- unlockWrong(lock)
+        second <- unlockWrong(lock)
+        third  <- unlockWrong(lock)
+        right  <- lock.unlock("0000", "alice").exit
+        _      <- TestClock.adjust(16.minutes)
+        later  <- lock.unlock("0000", "alice").exit
+      } yield assertTrue(first == Exit.fail(PinIssue(WrongPin)), second == Exit.fail(PinIssue(WrongPin)), tooMany(third), tooMany(right), later.isSuccess)
+    },
+    test("the PIN code and the key are kept : a token survives a restart, the former key file is removed") {
+      for {
+        dir     <- directory
+        former   = dir.resolve("sotohp-write-lock.secret")
+        _       <- ZIO.attemptBlocking(Files.writeString(former, "former key"))
+        first   <- lockWith(configIn(dir))
+        _       <- first.changePin("0000", "271828", "alice")
+        granted <- first.unlock("271828", "alice")
+        second  <- lockWith(configIn(dir))
         checked <- second.check(granted.token, "alice")
-      } yield assertTrue(checked.isDefined)
+        gone    <- ZIO.attemptBlocking(!Files.exists(former))
+      } yield assertTrue(checked.isDefined, gone)
     }
   )
 }

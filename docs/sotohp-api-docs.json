@@ -132,7 +132,7 @@
           "Write lock"
         ],
         "summary" : "Accept the write operations from this browser or script for a while, given the PIN code",
-        "description" : "A wrong PIN code is answered after a second; after too many in a row, nobody can unlock for a while",
+        "description" : "A wrong PIN code is answered after a second; the attempts are limited per minute, and after too many wrong ones in a row nobody can unlock for a while",
         "operationId" : "Unlock writes",
         "requestBody" : {
           "content" : {
@@ -204,7 +204,106 @@
             }
           },
           "429" : {
-            "description" : "Too many wrong PIN codes",
+            "description" : "Too many PIN code attempts",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorTooManyAttempts"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
+    "/api/lock/pin" : {
+      "put" : {
+        "tags" : [
+          "Write lock"
+        ],
+        "summary" : "A new PIN code, given the current one: every other unlock ends, this browser or script stays unlocked",
+        "description" : "The PIN code is 0000 at first start. The attempts are limited as for an unlock",
+        "operationId" : "Change the PIN code",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PinChange"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "headers" : {
+              "Set-Cookie" : {
+                "required" : false,
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WriteLock"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Unsuitable new PIN code",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorInvalidPin"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Wrong current PIN code",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "anyOf" : [
+                    {
+                      "$ref" : "#/components/schemas/ErrorWrongPin"
+                    },
+                    {
+                      "$ref" : "#/components/schemas/ErrorSecurity"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many PIN code attempts",
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -6301,6 +6400,18 @@
           }
         }
       },
+      "ErrorInvalidPin" : {
+        "title" : "ErrorInvalidPin",
+        "type" : "object",
+        "required" : [
+          "message"
+        ],
+        "properties" : {
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
       "ErrorOperationBusy" : {
         "title" : "ErrorOperationBusy",
         "type" : "object",
@@ -7067,6 +7178,22 @@
           }
         }
       },
+      "PinChange" : {
+        "title" : "PinChange",
+        "type" : "object",
+        "required" : [
+          "current",
+          "next"
+        ],
+        "properties" : {
+          "current" : {
+            "type" : "string"
+          },
+          "next" : {
+            "type" : "string"
+          }
+        }
+      },
       "Place" : {
         "title" : "Place",
         "type" : "object",
@@ -7470,7 +7597,8 @@
         "type" : "object",
         "required" : [
           "enabled",
-          "unlocked"
+          "unlocked",
+          "defaultPin"
         ],
         "properties" : {
           "enabled" : {
@@ -7482,6 +7610,9 @@
           "expiresAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "defaultPin" : {
+            "type" : "boolean"
           },
           "token" : {
             "type" : "string"

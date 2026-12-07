@@ -14,6 +14,8 @@ import java.time.OffsetDateTime
   *   true when writes are accepted (always when not enabled)
   * @param expiresAt
   *   when the current unlock ends
+  * @param defaultPin
+  *   the PIN code is still the initial 0000 : it should be changed
   * @param token
   *   only given by an unlock, for the scripts : sent back in the X-Sotohp-Unlock header (browsers use the cookie)
   */
@@ -21,6 +23,7 @@ case class ApiWriteLock(
   enabled: Boolean,
   unlocked: Boolean,
   expiresAt: Option[OffsetDateTime],
+  defaultPin: Boolean = false,
   token: Option[String] = None
 )
 
@@ -34,4 +37,12 @@ case class ApiUnlock(pin: String)
 object ApiUnlock {
   given JsonValueCodec[ApiUnlock] = JsonCodecMaker.make
   given Schema[ApiUnlock]         = Schema.derived[ApiUnlock].name(Schema.SName("Unlock"))
+}
+
+/** A new PIN code, given the current one */
+case class ApiPinChange(current: String, next: String)
+
+object ApiPinChange {
+  given JsonValueCodec[ApiPinChange] = JsonCodecMaker.make
+  given Schema[ApiPinChange]         = Schema.derived[ApiPinChange].name(Schema.SName("PinChange"))
 }

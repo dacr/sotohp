@@ -4,29 +4,32 @@ import fr.janalyse.sotohp.api.WriteLockConfig
 import zio.*
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.{Files, Path}
-import java.security.{MessageDigest, SecureRandom}
 import java.time.Instant
 import java.util.Base64
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /** The second lock of the write operations : on top of the authentication, a browser or a script must be unlocked with
-  * a PIN code, for a fixed time, before any POST, PUT or DELETE of the API is accepted.
+  * the PIN code, for a fixed time, before any POST, PUT or DELETE of the API is accepted.
   *
-  * An unlock gives a token, `<payload>.<signature>` : the payload names the user it was given to and when it expires,
-  * the signature is an HMAC-SHA256 of it with a random key kept in a file of the server. Nothing is remembered between
-  * the requests, a token is checked on its own. Guessing the PIN code is slowed down (a wrong one is answered after a
-  * second) and stopped (after `maxFailures` wrong ones in a row, nobody can unlock for `lockoutMinutes`).
+  * The PIN code is kept hashed with the key signing the unlocks (security/PinCode) : `0000` at first start, changed
+  * from the user interface, the attempts limited. An unlock gives a token, `<payload>.<signature>` : the payload names
+  * the user it was given to and when it expires, the signature is made with the key of the PIN code. Nothing is
+  * remembered between the requests, a token is checked on its own. Changing the PIN code renews the key : every unlock
+  * given before ends.
   */
 trait WriteLockService {
 
-  /** False without a PIN code : writes are not locked. */
+  /** False when disabled by the configuration : writes are not locked. */
   def enabled: Boolean
+
+  /** The PIN code is still the initial `0000`. */
+  def isDefaultPin: UIO[Boolean]
 
   /** A new token for this user, valid for the configured time, or why it was refused. */
   def unlock(pin: String, subject: String): IO[WriteLockIssue, WriteLockToken]
+
+  /** A new PIN code given the current one : the other unlocks end, this user gets a new one. */
+  def changePin(current: String, next: String, subject: String): IO[WriteLockIssue, WriteLockToken]
 
   /** When the token expires, if it is right, still valid and given to this user. */
   def check(token: String, subject: String): UIO[Option[Instant]]
@@ -35,9 +38,8 @@ trait WriteLockService {
 case class WriteLockToken(token: String, expiresAt: Instant, ttl: Duration)
 
 sealed trait WriteLockIssue
-case object WrongPin                                extends WriteLockIssue
-case class TooManyAttempts(until: Instant)          extends WriteLockIssue
-case object WriteLockDisabled                       extends WriteLockIssue
+case class PinIssue(refused: PinRefused) extends WriteLockIssue
+case object WriteLockDisabled           extends WriteLockIssue
 
 object WriteLockService {
 
@@ -47,94 +49,70 @@ object WriteLockService {
   val live: ZLayer[WriteLockConfig, Throwable, WriteLockService] =
     ZLayer.fromZIO {
       for {
-        config   <- ZIO.service[WriteLockConfig]
-        pin       = config.pin.map(_.trim).filter(_.nonEmpty)
-        key      <- ZIO.foreach(pin)(_ => loadOrCreateKey(Path.of(config.secretFile)))
-        failures <- Ref.make(Failures(0, None))
-        _        <- pin match {
-                      case None    => ZIO.logWarning("No write PIN code (PHOTOS_WRITE_PIN) : the write operations are not locked")
-                      case Some(_) => ZIO.logInfo(s"Write operations locked by a PIN code, unlocks last ${config.tokenTtlHours} hours")
-                    }
-      } yield (pin, key) match {
-        case (Some(pin), Some(key)) => LiveWriteLockService(config, pin, key, failures)
-        case _                      => DisabledWriteLockService
-      }
+        config <- ZIO.service[WriteLockConfig]
+        lock   <-
+          if (!config.enabled) ZIO.logWarning("Write lock disabled (PHOTOS_WRITE_LOCK_ENABLED) : the write operations are not locked").as(DisabledWriteLockService)
+          else
+            for {
+              pin <- PinCode.make(Path.of(config.stateFile), PinLimits(config.maxFailures, config.lockoutMinutes, config.attemptsPerMinute))
+              _   <- forgetFormerKey(Path.of(config.stateFile))
+              _   <- ZIO.logInfo(s"Write operations locked by the PIN code, unlocks last ${config.tokenTtlHours} hours")
+            } yield LiveWriteLockService(config, pin)
+      } yield lock
     }
 
-  /** The signing key, 32 random bytes, created on first start, readable by the service user only. */
-  private def loadOrCreateKey(file: Path): Task[Array[Byte]] =
-    ZIO.attemptBlocking {
-      if (Files.exists(file)) Base64.getDecoder.decode(Files.readString(file, UTF_8).trim)
-      else {
-        val key = new Array[Byte](32)
-        SecureRandom().nextBytes(key)
-        Option(file.toAbsolutePath.getParent).foreach(Files.createDirectories(_))
-        Files.writeString(file, Base64.getEncoder.encodeToString(key), UTF_8)
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
-        key
-      }
-    }
-
-  private[security] case class Failures(count: Int, lockedUntil: Option[Instant])
+  /** The signing key of the former versions, whose PIN code came from the configuration : replaced by the state file. */
+  private def forgetFormerKey(stateFile: Path): UIO[Unit] = {
+    val former = stateFile.resolveSibling("sotohp-write-lock.secret")
+    ZIO.attemptBlocking(Files.deleteIfExists(former)).flatMap(ZIO.when(_)(ZIO.logInfo(s"Former write lock key $former removed"))).ignore
+  }
 }
 
 private object DisabledWriteLockService extends WriteLockService {
-  def enabled                                                                        = false
-  def unlock(pin: String, subject: String): IO[WriteLockIssue, WriteLockToken]       = ZIO.fail(WriteLockDisabled)
-  def check(token: String, subject: String): UIO[Option[Instant]]                    = ZIO.none
+  def enabled                                                                              = false
+  def isDefaultPin: UIO[Boolean]                                                           = ZIO.succeed(false)
+  def unlock(pin: String, subject: String): IO[WriteLockIssue, WriteLockToken]             = ZIO.fail(WriteLockDisabled)
+  def changePin(current: String, next: String, subject: String): IO[WriteLockIssue, WriteLockToken] = ZIO.fail(WriteLockDisabled)
+  def check(token: String, subject: String): UIO[Option[Instant]]                          = ZIO.none
 }
 
-private class LiveWriteLockService(
-  config: WriteLockConfig,
-  pin: String,
-  key: Array[Byte],
-  failures: Ref[WriteLockService.Failures]
-) extends WriteLockService {
-  import WriteLockService.Failures
+private class LiveWriteLockService(config: WriteLockConfig, pin: PinCode) extends WriteLockService {
 
   def enabled = true
 
   private val encoder = Base64.getUrlEncoder.withoutPadding()
   private val decoder = Base64.getUrlDecoder
 
-  private def sign(payload: String): String = {
-    val mac = Mac.getInstance("HmacSHA256")
-    mac.init(SecretKeySpec(key, "HmacSHA256"))
-    encoder.encodeToString(mac.doFinal(payload.getBytes(UTF_8)))
-  }
+  def isDefaultPin: UIO[Boolean] = pin.isDefault
 
-  private def same(a: String, b: String): Boolean = MessageDigest.isEqual(a.getBytes(UTF_8), b.getBytes(UTF_8))
+  private def token(subject: String): UIO[WriteLockToken] =
+    for {
+      now      <- Clock.instant
+      ttl       = config.tokenTtlHours.hours
+      expiry    = now.plusSeconds(ttl.toSeconds)
+      payload   = encoder.encodeToString(s"v1|${expiry.getEpochSecond}|$subject".getBytes(UTF_8))
+      signature <- pin.sign(payload)
+      _         <- ZIO.logInfo(s"Writes unlocked until $expiry for $subject")
+    } yield WriteLockToken(s"$payload.$signature", expiry, ttl)
 
   def unlock(asked: String, subject: String): IO[WriteLockIssue, WriteLockToken] =
-    for {
-      now   <- Clock.instant
-      state <- failures.get
-      _     <- ZIO.foreachDiscard(state.lockedUntil.filter(_.isAfter(now)))(until => ZIO.fail(TooManyAttempts(until)))
-      _     <- ZIO.unless(same(asked.trim, pin)) {
-                 val count       = state.count + 1
-                 val lockedUntil = Option.when(count >= config.maxFailures)(now.plusSeconds(config.lockoutMinutes * 60L))
-                 failures.set(Failures(if (lockedUntil.isDefined) 0 else count, lockedUntil)) *>
-                   ZIO.logWarning(s"Wrong write PIN code ($count in a row)") *>
-                   ZIO.foreachDiscard(lockedUntil)(until => ZIO.logWarning(s"Write unlocks refused until $until")) *>
-                   ZIO.sleep(1.second) *>
-                   ZIO.fail(lockedUntil.map(TooManyAttempts.apply).getOrElse(WrongPin))
-               }
-      _     <- failures.set(Failures(0, None))
-      ttl    = config.tokenTtlHours.hours
-      expiry = now.plusSeconds(ttl.toSeconds)
-      payload = encoder.encodeToString(s"v1|${expiry.getEpochSecond}|$subject".getBytes(UTF_8))
-      _     <- ZIO.logInfo(s"Writes unlocked until $expiry for $subject")
-    } yield WriteLockToken(s"$payload.${sign(payload)}", expiry, ttl)
+    pin.check(asked).mapError(PinIssue.apply) *> token(subject)
+
+  def changePin(current: String, next: String, subject: String): IO[WriteLockIssue, WriteLockToken] =
+    pin.change(current, next).mapError(PinIssue.apply) *> token(subject)
 
   def check(token: String, subject: String): UIO[Option[Instant]] =
-    Clock.instant.map { now =>
-      token.split('.') match {
-        case Array(payload, signature) if same(signature, sign(payload)) =>
-          scala.util.Try(new String(decoder.decode(payload), UTF_8).split("\\|", 3)).toOption.collect {
-            case Array("v1", expiry, owner) if owner == subject && expiry.toLongOption.exists(_ > now.getEpochSecond) =>
-              Instant.ofEpochSecond(expiry.toLong)
+    token.split('.') match {
+      case Array(payload, signature) =>
+        for {
+          now   <- Clock.instant
+          right <- pin.validSignature(payload, signature)
+        } yield Option
+          .when(right)(scala.util.Try(new String(decoder.decode(payload), UTF_8).split("\\|", 3)).toOption)
+          .flatten
+          .collect {
+            case Array("v1", expiry, owner) if owner == subject && expiry.toLongOption.exists(_ > now.getEpochSecond) => Instant.ofEpochSecond(expiry.toLong)
           }
-        case _                                                            => None
-      }
+      case _                         => ZIO.none
     }
 }
