@@ -45,6 +45,22 @@ object LocalAiModelsSpec extends BaseSpecDefault {
         loaded             <- LocalAiModels.ensureLoaded(s"$url/", "captioner", timeout)
       } yield assertTrue(loaded, received.asScala.toList.contains("""POST /backend/load {"model":"captioner"}"""))
     },
+    test("an alias is loaded through its target, /backend/load doesn't follow aliases") {
+      for {
+        (url, received, _) <- stubServer(
+                                Map(
+                                  models,
+                                  "GET /api/aliases"   -> (200, """[{"name":"local-vision-chat","target":"captioner"}]"""),
+                                  "POST /backend/load" -> (200, """{"loaded":["captioner"],"message":"model loaded"}""")
+                                )
+                              )
+        loaded             <- LocalAiModels.ensureLoaded(url, "local-vision-chat", timeout)
+      } yield assertTrue(
+        loaded,
+        received.asScala.toList.contains("""POST /backend/load {"model":"captioner"}"""),
+        !received.asScala.exists(_.contains("""{"model":"local-vision-chat"}"""))
+      )
+    },
     test("a model the server doesn't list isn't asked for, LocalAI would answer 200 anyway") {
       for {
         (url, received, _) <- stubServer(Map(models, "POST /backend/load" -> (200, """{"loaded":[""],"message":"model loaded"}""")))
