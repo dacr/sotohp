@@ -124,8 +124,14 @@ object FaceFeaturesProcessor {
       .flatMap { config =>
         engine match {
           case FaceFeaturesConfig.djlEngine     => DjlFaceFeaturesProcessor.allocate()
-          case FaceFeaturesConfig.localaiEngine => ZIO.succeed(LocalAIFaceFeaturesProcessor(config))
-          case other                            => ZIO.fail(FaceFeaturesGeneralIssue(s"Unknown face features engine '$other', expected '${FaceFeaturesConfig.djlEngine}' or '${FaceFeaturesConfig.localaiEngine}'"))
+          case FaceFeaturesConfig.localaiEngine => ZIO.succeed(LocalAIFaceFeaturesProcessor(config.copy(engine = FaceFeaturesConfig.localaiEngine)))
+          case FaceFeaturesConfig.fltmiaEngine  => ZIO.succeed(LocalAIFaceFeaturesProcessor(config.copy(engine = FaceFeaturesConfig.fltmiaEngine)))
+          case other                            =>
+            ZIO.fail(
+              FaceFeaturesGeneralIssue(
+                s"Unknown face features engine '$other', expected '${FaceFeaturesConfig.djlEngine}', '${FaceFeaturesConfig.localaiEngine}' or '${FaceFeaturesConfig.fltmiaEngine}'"
+              )
+            )
         }
       }
 
@@ -133,7 +139,7 @@ object FaceFeaturesProcessor {
   def configuredModelTag: IO[FaceFeaturesIssue, Option[String]] =
     FaceFeaturesConfig.config
       .mapError(err => FaceFeaturesGeneralIssue(s"Unable to load face features configuration: $err"))
-      .map(config => if (config.engine == FaceFeaturesConfig.localaiEngine) Some(LocalAIFaceFeaturesProcessor.modelTagOf(config)) else None)
+      .map(config => if (config.engine == FaceFeaturesConfig.djlEngine) None else Some(LocalAIFaceFeaturesProcessor.modelTagOf(config)))
 }
 
 // =====================================================================================================================
@@ -225,8 +231,18 @@ private case class LocalAIFaceEmbedResponse(embedding: Array[Float] = Array.empt
 private object LocalAIFaceEmbedRequest  { given JsonValueCodec[LocalAIFaceEmbedRequest] = JsonCodecMaker.make }
 private object LocalAIFaceEmbedResponse { given JsonValueCodec[LocalAIFaceEmbedResponse] = JsonCodecMaker.make }
 
+// fltmia /api/faces wire types (only the fields we use) : the faces found, the most confident first.
+private case class FltmiaFacesRequest(model: String, image: String)
+private case class FltmiaFace(embedding: Array[Float] = Array.empty, score: Float = 0f)
+private case class FltmiaFacesResponse(faces: List[FltmiaFace] = Nil)
+private object FltmiaFacesRequest  { given JsonValueCodec[FltmiaFacesRequest] = JsonCodecMaker.make }
+private object FltmiaFacesResponse { given JsonValueCodec[FltmiaFacesResponse] = JsonCodecMaker.make }
+
 /** A dedicated face recognition model (InsightFace ArcFace behind an SCRFD detector) served by a
-  * LocalAI server.
+  * LocalAI server, or by fltmia (engine "fltmia", `POST /api/faces`) : fltmia runs the very same
+  * pipeline (models, detection, alignment), its vectors are LocalAI's (`fltmia compat-faces` : mean
+  * cosine 0.9991 on 48 faces of the library), so both engines share the model tag - the vectors
+  * already stored stay comparable with the new ones.
   *
   * LocalAI's `/v1/face/embed` answers with the embedding of the most confident face it detects in
   * the image it is given, and nothing else - no box - so a whole photo can't be sent : the vectors
@@ -298,33 +314,46 @@ class LocalAIFaceFeaturesProcessor(config: FaceFeaturesConfig) extends FaceFeatu
     } yield embedding
   }
 
+  private val fltmia = config.engine == FaceFeaturesConfig.fltmiaEngine
+  private val server = if (fltmia) "fltmia" else "LocalAI"
+
   private def requestEmbedding(dataUri: String): IO[CoreIssue, Option[Array[Float]]] = {
+    // fltmia : the faces found in the crop, the most confident first, none when there is none
+    val (path, payload) =
+      if (fltmia) ("/api/faces", writeToArray(FltmiaFacesRequest(model = config.model, image = dataUri)))
+      else ("/v1/face/embed", writeToArray(LocalAIFaceEmbedRequest(model = config.model, img = dataUri)))
     val request = HttpRequest
       .newBuilder()
-      .uri(URI.create(s"${config.baseUrl.stripSuffix("/")}/v1/face/embed"))
+      .uri(URI.create(s"${config.baseUrl.stripSuffix("/")}$path"))
       .timeout(Duration.ofSeconds(config.timeoutSeconds.toLong.max(1)))
       .header("Content-Type", "application/json")
-      .POST(HttpRequest.BodyPublishers.ofByteArray(writeToArray(LocalAIFaceEmbedRequest(model = config.model, img = dataUri))))
+      .header("X-Fltmia-Client", "sotohp")
+      .header("X-Fltmia-Priority", "batch")
+      .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
       .build()
+
+    def decoded(body: String): Option[Array[Float]] =
+      if (fltmia) readFromString[FltmiaFacesResponse](body).faces.headOption.map(_.embedding).filter(_.nonEmpty)
+      else Option(readFromString[LocalAIFaceEmbedResponse](body).embedding).filter(_.nonEmpty)
 
     ZIO
       .attemptBlocking(httpClient.send(request, HttpResponse.BodyHandlers.ofString()))
-      .mapError(err => FaceFeaturesServiceUnavailableIssue(s"LocalAI request to ${config.baseUrl} failed: ${err.getMessage}", Some(err)))
+      .mapError(err => FaceFeaturesServiceUnavailableIssue(s"$server request to ${config.baseUrl} failed: ${err.getMessage}", Some(err)))
       .flatMap { response =>
         val body = Option(response.body()).getOrElse("")
         if (response.statusCode() / 100 == 2)
           ZIO
-            .attempt(readFromString[LocalAIFaceEmbedResponse](body))
-            .mapError(err => FaceFeaturesExtractIssue(s"Couldn't decode LocalAI face embedding response: ${body.take(300)}", err))
-            .map(decoded => Option(decoded.embedding).filter(_.nonEmpty))
-        else if (LocalAIFaceFeaturesProcessor.isNoFaceAnswer(response.statusCode(), body))
+            .attempt(decoded(body))
+            .mapError(err => FaceFeaturesExtractIssue(s"Couldn't decode $server face embedding response: ${body.take(300)}", err))
+            .tap(found => ZIO.when(found.isEmpty)(ZIO.logDebug(s"$server found no face in the crop")))
+        else if (!fltmia && LocalAIFaceFeaturesProcessor.isNoFaceAnswer(response.statusCode(), body))
           // The server's detector found no face in our crop (profile, occlusion, a false positive of
           // our own detector) - nothing to embed, but nothing wrong either.
           (ZIO.logDebug("LocalAI found no face in the crop") @@ LogContext.kv("response" -> body.take(200))).as(None)
         else if (LocalAIFaceFeaturesProcessor.isServiceFailure(response.statusCode()))
-          ZIO.fail(FaceFeaturesServiceUnavailableIssue(s"LocalAI returned HTTP ${response.statusCode()}: ${body.take(300)}"))
+          ZIO.fail(FaceFeaturesServiceUnavailableIssue(s"$server returned HTTP ${response.statusCode()}: ${body.take(300)}"))
         else
-          ZIO.fail(FaceFeaturesGeneralIssue(s"LocalAI returned HTTP ${response.statusCode()}: ${body.take(300)}"))
+          ZIO.fail(FaceFeaturesGeneralIssue(s"$server returned HTTP ${response.statusCode()}: ${body.take(300)}"))
       }
   }
 }

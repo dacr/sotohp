@@ -20,9 +20,12 @@ import zio.config.magnolia.*
   * engine/model that computed it, and consumers only ever compare vectors carrying the tag of the
   * currently configured engine.
   *
-  * @param engine         "djl" or "localai"
-  * @param baseUrl        LocalAI server base URL (no trailing slash)
-  * @param model          LocalAI face model name, e.g. "face-detect-buffalo-l", "insightface-buffalo-l"
+  *   - "fltmia" : the same model and pipeline served by fltmia (`POST /api/faces`), the vectors being
+  *     LocalAI's : the two engines share their tag, switching from one to the other needs no re-embedding.
+  *
+  * @param engine         "djl", "localai" or "fltmia"
+  * @param baseUrl        LocalAI or fltmia server base URL (no trailing slash)
+  * @param model          face model name, e.g. "face-detect-buffalo-l", "insightface-buffalo-l"
   * @param timeoutSeconds per-request timeout (a cold model load can be slow)
   * @param cropMargin     context added around the detector box on each side, as a fraction of the
   *                       box size, so the server's own detector sees a whole face to align
@@ -41,6 +44,7 @@ case class FaceFeaturesConfig(
 object FaceFeaturesConfig {
   val djlEngine     = "djl"
   val localaiEngine = "localai"
+  val fltmiaEngine  = "fltmia"
 
   private val derivedConfig =
     deriveConfig[FaceFeaturesConfig]

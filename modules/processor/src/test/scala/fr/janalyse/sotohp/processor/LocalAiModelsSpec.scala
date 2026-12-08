@@ -79,6 +79,23 @@ object LocalAiModelsSpec extends BaseSpecDefault {
         loaded      <- LocalAiModels.ensureLoaded(url, "captioner", timeout)
       } yield assertTrue(!loaded)
     },
+    test("fltmia loads a model, an alias resolved by itself, and LocalAI's routes aren't tried") {
+      for {
+        (url, received, _) <- stubServer(Map("POST /api/models/local-vision-chat/load" -> (200, """{"model":"captioner","state":"loaded"}""")))
+        loaded             <- LocalAiModels.ensureLoaded(url, "local-vision-chat", timeout)
+      } yield assertTrue(loaded, !received.asScala.exists(r => r.contains("/backend/load") || r.contains("/api/aliases")))
+    },
+    test("fltmia refusing to load is not an error, and LocalAI's routes aren't tried") {
+      for {
+        (url, received, _) <- stubServer(
+                                Map(
+                                  "POST /api/models/captioner/load" ->
+                                    (503, """{"error":{"message":"Not enough GPU memory","type":"server_error","code":"insufficient_vram"}}""")
+                                )
+                              )
+        loaded             <- LocalAiModels.ensureLoaded(url, "captioner", timeout)
+      } yield assertTrue(!loaded, !received.asScala.exists(_.contains("/backend/load")))
+    },
     test("an unreachable server is not an error") {
       for {
         loaded <- LocalAiModels.ensureLoaded("http://127.0.0.1:1", "captioner", timeout) // 127.0.0.1:1 refuses connections

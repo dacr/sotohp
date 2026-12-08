@@ -19,8 +19,19 @@ private object LocalAiAlias        { given JsonValueCodec[List[LocalAiAlias]]  =
 private object LocalAiLoadRequest  { given JsonValueCodec[LocalAiLoadRequest]  = JsonCodecMaker.make }
 private object LocalAiLoadResponse { given JsonValueCodec[LocalAiLoadResponse] = JsonCodecMaker.make }
 
-/** Loads models into a LocalAI server's memory ahead of a batch, so that the first photo of the batch
-  * doesn't pay the cold start - and its request timeout doesn't have to cover it.
+// fltmia wire types : POST /api/models/{name}/load, and its errors (their code is a string, LocalAI's a number).
+private case class FltmiaLoaded(model: String = "", state: String = "")
+private case class FltmiaErrorBody(code: String = "", message: String = "")
+private case class FltmiaError(error: FltmiaErrorBody = FltmiaErrorBody())
+private object FltmiaLoaded { given JsonValueCodec[FltmiaLoaded] = JsonCodecMaker.make }
+private object FltmiaError  { given JsonValueCodec[FltmiaError] = JsonCodecMaker.make }
+
+/** Loads models into a LocalAI or fltmia server's memory ahead of a batch, so that the first photo of
+  * the batch doesn't pay the cold start - and its request timeout doesn't have to cover it.
+  *
+  * fltmia (the AI server replacing LocalAI) is asked first : `POST /api/models/{name}/load` resolves an
+  * alias itself and answers once the model is loaded. A server that doesn't know that route is taken
+  * for LocalAI :
   *
   * Only an optimization : LocalAI loads a model on its first request anyway, and unloads it again
   * once idle (its watchdog). So nothing here ever fails, and models are never unloaded from here,
@@ -81,13 +92,39 @@ object LocalAiModels {
                      else ZIO.logWarning("Model load not confirmed by the server") @@ LogContext.kv("loadedModel" -> target, "status" -> response.statusCode(), "response" -> body.take(300))
       } yield loaded
 
-    val logic =
+    // Some(loaded) when the server is fltmia, None for any other server
+    val fltmia: Task[Option[Boolean]] =
+      for {
+        startedAt <- Clock.nanoTime
+        response  <- send(
+                       HttpRequest
+                         .newBuilder()
+                         .uri(URI.create(s"$base/api/models/${java.net.URLEncoder.encode(model, "UTF-8").replace("+", "%20")}/load"))
+                         .POST(HttpRequest.BodyPublishers.noBody())
+                     )
+        endedAt   <- Clock.nanoTime
+        body       = Option(response.body()).getOrElse("")
+        answer     = if (response.statusCode() / 100 == 2) scala.util.Try(readFromString[FltmiaLoaded](body)).toOption.filter(_.state == "loaded").map(loaded => Right(loaded.model))
+                     else scala.util.Try(readFromString[FltmiaError](body)).toOption.filter(_.error.code.nonEmpty).map(refused => Left(refused.error.message))
+        _         <- answer match {
+                       case Some(Right(loaded)) => ZIO.logInfo("Model loaded") @@ LogContext.kv("loadedModel" -> loaded, "durationMs" -> (endedAt - startedAt) / 1_000_000)
+                       case Some(Left(reason))  => ZIO.logWarning("Model load refused by the server") @@ LogContext.kv("status" -> response.statusCode(), "response" -> reason.take(300))
+                       case None                => ZIO.unit
+                     }
+      } yield answer.map(_.isRight)
+
+    val localAi =
       for {
         target <- resolved
         isKnown <- known(target)
         loaded <- if (isKnown) load(target)
                   else (ZIO.logWarning("Model unknown to the server, not loaded") @@ LogContext.kv("loadedModel" -> target, "models" -> s"$base/v1/models")).as(false)
       } yield loaded
+
+    val logic = fltmia.flatMap {
+      case Some(loaded) => ZIO.succeed(loaded)
+      case None         => localAi
+    }
 
     (logic @@ LogContext.kv("server" -> base, "model" -> model))
       .catchAllCause(cause => (ZIO.logWarning("Couldn't ask the server to load the model") @@ LogContext.kv("server" -> base, "model" -> model, "error" -> cause.squash.toString)).as(false))
