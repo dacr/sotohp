@@ -15,13 +15,15 @@ import zio.lmdb.schema.LMDBSchema
   */
 case class DaoMediaFeatures(
   originalId: OriginalId,
-  features: Array[Float]
+  features: Array[Float],
+  model: Option[String] = None
 ) derives LMDBCodecJson, LMDBSchema
 
 /** Per-photo "media features have been computed" marker (mirrors `DaoOriginalFaceFeatures`). */
 case class DaoOriginalMediaFeatures(
   originalId: OriginalId,
-  status: DaoProcessedStatus
+  status: DaoProcessedStatus,
+  model: Option[String] = None
 ) derives LMDBCodecJson, LMDBSchema
 
 object DaoOriginalMediaFeatures {

@@ -1,72 +1,71 @@
 package fr.janalyse.sotohp.processor
 
-import ai.djl.Application
-import ai.djl.inference.Predictor
-import ai.djl.modality.Classifications
-import ai.djl.modality.cv.{Image, ImageFactory}
-import ai.djl.modality.cv.output.DetectedObjects
-import ai.djl.repository.zoo.{Criteria, ModelZoo}
+import com.github.plokhotnyuk.jsoniter_scala.core.*
+import com.github.plokhotnyuk.jsoniter_scala.macros.*
 import fr.janalyse.sotohp.core.{CoreIssue, LogContext}
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.processor.model.*
 import zio.*
 import zio.ZIOAspect.*
 
-import java.nio.file.Path
-import scala.jdk.CollectionConverters.*
-
 case class ObjectsDetectionIssue(message: String, exception: Throwable) extends Exception(message, exception) with CoreIssue
 
-class ObjectsDetectionProcessor(objectDetectionPredictor: Predictor[Image, DetectedObjects]) extends Processor {
+// fltmia's box, in [0,1] coordinates of the oriented image (shared by the faces and objects answers)
+private case class FltmiaRegion(x: Double = 0, y: Double = 0, width: Double = 0, height: Double = 0)
+private object FltmiaRegion { given JsonValueCodec[FltmiaRegion] = JsonCodecMaker.make }
 
-  override def close(): Unit = {
-    objectDetectionPredictor.close()
-  }
+// fltmia /api/objects wire types (only the fields used)
+private case class FltmiaObjectsRequest(model: String, image: String, min_score: Double)
+private case class FltmiaObject(label: String = "", score: Double = 0, box: FltmiaRegion = FltmiaRegion())
+private case class FltmiaObjectsResponse(objects: List[FltmiaObject] = Nil)
+private object FltmiaObjectsRequest  { given JsonValueCodec[FltmiaObjectsRequest] = JsonCodecMaker.make }
+private object FltmiaObjectsResponse { given JsonValueCodec[FltmiaObjectsResponse] = JsonCodecMaker.make }
 
-  private def doDetectObjects(path: Path): List[Something] = {
-    val loadedImage: Image         = ImageFactory.getInstance().fromFile(path)
-    val detection: DetectedObjects = objectDetectionPredictor.predict(loadedImage)
-    val detected: List[Something]  =
-      detection
-        .items()
-        .iterator()
-        .asScala
-        .toList
-        .asInstanceOf[List[DetectedObjects.DetectedObject]]
-        .filter(_.getProbability >= 0.45d)
-        .map(ob =>
-          Something(
-            name = ob.getClassName.trim,
-            probability = ob.getProbability,
-            box = BoundingBox(
-              x = XAxis(ob.getBoundingBox.getBounds.getX),
-              y = YAxis(ob.getBoundingBox.getBounds.getY),
-              width = BoxWidth(ob.getBoundingBox.getBounds.getWidth),
-              height = BoxHeight(ob.getBoundingBox.getBounds.getHeight)
-            )
-          )
+/** The objects of a photo (COCO labels, as YOLOv5's were), detected by fltmia (`POST /api/objects`, RF-DETR) on
+  * the normalized rendition ; their boxes in [0,1] coordinates of the oriented image.
+  *
+  * A failure of the server itself ([[FltmiaUnavailableIssue]]) is propagated, nothing gets recorded : the photo is
+  * tried again at the next synchronization. Stateless and thread-safe.
+  */
+class ObjectsDetectionProcessor(fltmia: Fltmia) extends Processor {
+
+  override def close(): Unit = ()
+
+  private def doDetectObjects(dataUri: String): IO[CoreIssue, List[Something]] = {
+    val request = FltmiaObjectsRequest(model = fltmia.config.objectsModel, image = dataUri, min_score = fltmia.config.objectsMinScore)
+    fltmia
+      .post("/api/objects", writeToArray(request))
+      .flatMap(body =>
+        ZIO
+          .attempt(readFromString[FltmiaObjectsResponse](body))
+          .mapError(err => ObjectsDetectionIssue(s"Couldn't decode fltmia's objects: ${body.take(300)}", err))
+      )
+      .map(_.objects.map { o =>
+        Something(
+          name = o.label.trim,
+          probability = o.score,
+          box = BoundingBox(x = XAxis(o.box.x), y = YAxis(o.box.y), width = BoxWidth(o.box.width), height = BoxHeight(o.box.height))
         )
-
-    detected
+      })
   }
 
-  /** Extracts detected objects from the given original image using an object detection mechanism.
-    *
-    * @param original
-    *   The original image from which objects need to be detected. This contains various metadata about the image such as its path, size, and additional attributes.
-    * @return
-    *   An `IO` computation that either results in a `CoreIssue` in case of failure or produces an `OriginalDetectedObjects` instance which encapsulates the detection results including a flag indicating success and the list of detected objects.
+  /** The objects of the given original, `status.successful = false` when the photo couldn't be processed ; fails
+    * with [[FltmiaUnavailableIssue]] when fltmia can't be used.
     */
   def extractObjects(original: Original): IO[CoreIssue, OriginalDetectedObjects] = {
     val logic = for {
       now          <- Clock.currentDateTime
       input        <- getOriginalBestInputFileForProcessors(original)
-      mayBeObjects <- ZIO
-                        .attempt(doDetectObjects(input))
-                        .mapError(th => ObjectsDetectionIssue("Unable to recognize objects", th))
+      mayBeObjects <- Fltmia
+                        .fileDataUri(input)
+                        .mapError(err => ObjectsDetectionIssue("Couldn't read the photo", err))
+                        .flatMap(doDetectObjects)
                         .tap(objs => ZIO.logInfo("Objects found") @@ LogContext.kv("objectsCount" -> objs.size, "objects" -> objs.map(o => s"${o.name}(${(o.probability * 100).toInt}%)").mkString(",")))
-                        .logError("Objects detection issue")
-                        .option
+                        .map(Some(_))
+                        .catchAll {
+                          case err: FltmiaUnavailableIssue => ZIO.fail(err)
+                          case err                         => (ZIO.logWarning("Objects detection issue") @@ LogContext.kv("error" -> err)).as(None)
+                        }
       status        = ProcessedStatus(successful = mayBeObjects.isDefined, timestamp = now)
       objects       = mayBeObjects.getOrElse(Nil)
     } yield OriginalDetectedObjects(original, status, objects)
@@ -79,30 +78,9 @@ class ObjectsDetectionProcessor(objectDetectionPredictor: Predictor[Image, Detec
 
 object ObjectsDetectionProcessor {
 
-  def base = Criteria.builder
-    .optApplication(Application.CV.OBJECT_DETECTION)
-    .setTypes(classOf[Image], classOf[DetectedObjects])
-
-  lazy val objectDetectionsCriteria = {
-    base.optModelUrls("djl://ai.djl.pytorch/yolov5s").build
-    // base.optModelUrls("djl://ai.djl.onnxruntime/yolo11n").build
-    // base.optFilters(Map("backbone" -> "mobilenet1.0", "imageSize" -> "608").asJava).build
-    // base.optModelUrls("djl://ai.djl.onnxruntime/yolov8n").build
-  }
-
-  lazy val objectDetectionsModel = ModelZoo.loadModel(objectDetectionsCriteria)
-
-  def allocate(): IO[ObjectsDetectionIssue, ObjectsDetectionProcessor] = {
-    for {
-      semaphore <- Semaphore.make(1)
-      logic      = ZIO
-                     .attemptBlocking {
-                       val objectsDetectionPredictor = objectDetectionsModel.newPredictor() // not thread safe !
-                       ObjectsDetectionProcessor(objectsDetectionPredictor)
-                     }
-                     .logError("Objects detection processor allocation issue")
-                     .mapError(err => ObjectsDetectionIssue("Unable to allocate objects detection processor", err))
-      result    <- semaphore.withPermit(logic)
-    } yield result
-  }
+  def allocate(): IO[ObjectsDetectionIssue, ObjectsDetectionProcessor] =
+    Fltmia
+      .allocate()
+      .map(ObjectsDetectionProcessor(_))
+      .mapError(err => ObjectsDetectionIssue("Unable to allocate objects detection processor", err))
 }

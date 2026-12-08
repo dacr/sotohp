@@ -1,8 +1,5 @@
 package fr.janalyse.sotohp.processor
 
-import ai.djl.inference.Predictor
-import ai.djl.modality.cv.{Image, ImageFactory}
-import ai.djl.repository.zoo.{Criteria, ZooModel}
 import com.github.plokhotnyuk.jsoniter_scala.core.*
 import com.github.plokhotnyuk.jsoniter_scala.macros.*
 import fr.janalyse.sotohp.core.{CoreIssue, LogContext}
@@ -123,13 +120,12 @@ object FaceFeaturesProcessor {
       .mapError(err => FaceFeaturesGeneralIssue(s"Unable to load face features configuration: $err"))
       .flatMap { config =>
         engine match {
-          case FaceFeaturesConfig.djlEngine     => DjlFaceFeaturesProcessor.allocate()
           case FaceFeaturesConfig.localaiEngine => ZIO.succeed(LocalAIFaceFeaturesProcessor(config.copy(engine = FaceFeaturesConfig.localaiEngine)))
           case FaceFeaturesConfig.fltmiaEngine  => ZIO.succeed(LocalAIFaceFeaturesProcessor(config.copy(engine = FaceFeaturesConfig.fltmiaEngine)))
           case other                            =>
             ZIO.fail(
               FaceFeaturesGeneralIssue(
-                s"Unknown face features engine '$other', expected '${FaceFeaturesConfig.djlEngine}', '${FaceFeaturesConfig.localaiEngine}' or '${FaceFeaturesConfig.fltmiaEngine}'"
+                s"Unknown face features engine '$other', expected '${FaceFeaturesConfig.localaiEngine}' or '${FaceFeaturesConfig.fltmiaEngine}' (DJL's in-process model was removed)"
               )
             )
         }
@@ -139,88 +135,7 @@ object FaceFeaturesProcessor {
   def configuredModelTag: IO[FaceFeaturesIssue, Option[String]] =
     FaceFeaturesConfig.config
       .mapError(err => FaceFeaturesGeneralIssue(s"Unable to load face features configuration: $err"))
-      .map(config => if (config.engine == FaceFeaturesConfig.djlEngine) None else Some(LocalAIFaceFeaturesProcessor.modelTagOf(config)))
-}
-
-// =====================================================================================================================
-
-/** The historical engine : an in-process DJL/PyTorch model fed with the unaligned detector box cut
-  * out of the 1920px normalized rendition. Kept as it always behaved so its vectors stay comparable
-  * with the ones already stored.
-  */
-class DjlFaceFeaturesProcessor(predictor: Predictor[Image, Array[Float]]) extends FaceFeaturesProcessor {
-
-  override val modelTag: Option[String] = None
-
-  override def close(): Unit = {
-    predictor.close()
-  }
-
-  private val minRatio = 70d / 1900d // TODO use config parameter
-
-  override protected def loadImage(original: Original): IO[CoreIssue, BufferedImage] =
-    loadOriginalBestInputFileForProcessors(original)
-
-  override protected def selectable(face: Face, image: BufferedImage): Boolean =
-    face.box.width.value >= minRatio || face.box.height.value >= minRatio
-
-  override def faceCrop(face: Face, originalImage: BufferedImage): IO[CoreIssue, BufferedImage] = {
-    val x           = (face.box.x.value * originalImage.getWidth).toInt
-    val y           = (face.box.y.value * originalImage.getHeight).toInt
-    val width       = (face.box.width.value * originalImage.getWidth).toInt
-    val height      = (face.box.height.value * originalImage.getHeight).toInt
-    val fixedX      = if (x < 0) 0 else x
-    val fixedY      = if (y < 0) 0 else y
-    val fixedWidth  = if (fixedX + width < originalImage.getWidth()) width else originalImage.getWidth - fixedX
-    val fixedHeight = if (fixedY + height < originalImage.getHeight()) height else originalImage.getHeight - fixedY
-
-    ZIO
-      .attempt(originalImage.getSubimage(fixedX, fixedY, fixedWidth, fixedHeight))
-      .mapError(err => FaceFeaturesExtractIssue(s"Couldn't extract face from image [$fixedX, $fixedY, $fixedWidth, $fixedHeight]", err))
-  }
-
-  override def embedCrop(crop: BufferedImage): IO[CoreIssue, Option[Array[Float]]] = {
-    for {
-      faceImageResized <- ZIO
-                            .attempt(BasicImaging.resize(crop, 160, 160))
-                            .mapError(err => FaceFeaturesExtractIssue("Couldn't resize face image", err))
-      djlImage         <- ZIO
-                            .attempt(ImageFactory.getInstance().fromImage(faceImageResized))
-                            .mapError(err => FaceFeaturesExtractIssue("Couldn't load face Image", err))
-      features         <- ZIO
-                            .attempt(predictor.predict(djlImage))
-                            .mapError(err => FaceFeaturesExtractIssue("Couldn't predict face features", err))
-    } yield Some(features)
-  }
-}
-
-object DjlFaceFeaturesProcessor {
-  def allocate(): IO[FaceFeaturesExtractIssue, DjlFaceFeaturesProcessor] = {
-    for {
-      semaphore <- Semaphore.make(1)
-      logic      = ZIO
-                     .attemptBlocking {
-                       val criteria: Criteria[Image, Array[Float]] =
-                         Criteria
-                           .builder()
-                           .setTypes(classOf[Image], classOf[Array[Float]])
-                           .optModelUrls("https://resources.djl.ai/test-models/pytorch/face_feature.zip")
-                           .optModelName("face_feature") // specify model file prefix
-                           .optTranslator(new FeatureExtraction.FaceFeatureTranslator())
-                           // .optProgress(new ProgressBar())
-                           .optEngine("PyTorch")
-                           // Use PyTorch engine
-                           .build()
-
-                       val model: ZooModel[Image, Array[Float]] = criteria.loadModel()
-                       val predictor                            = model.newPredictor() // not thread safe !
-                       DjlFaceFeaturesProcessor(predictor)
-                     }
-                     .logError("Face features processor allocation issue")
-                     .mapError(err => FaceFeaturesExtractIssue("Unable to allocate face features processor", err))
-      result    <- semaphore.withPermit(logic)
-    } yield result
-  }
+      .map(config => Some(LocalAIFaceFeaturesProcessor.modelTagOf(config)))
 }
 
 // =====================================================================================================================

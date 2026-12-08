@@ -8,7 +8,8 @@ import zio.config.magnolia.*
 /** Configuration of the face features (face embedding) computation.
   *
   * Two engines :
-  *   - "djl" : the historical in-process DJL/PyTorch model, fed with the unaligned detector box.
+  *   - "djl" (removed) : the historical in-process DJL/PyTorch model, fed with the unaligned detector box ;
+  *     its vectors (tagged None) are no longer computed nor compared.
   *   - "localai" : a dedicated face recognition model (InsightFace ArcFace, SCRFD detector) served
   *     by a LocalAI server over HTTP (`POST /v1/face/embed`). Each face is sent as a crop, with
   *     some context around the detector box, cut from the full-resolution original ; LocalAI
@@ -23,7 +24,7 @@ import zio.config.magnolia.*
   *   - "fltmia" : the same model and pipeline served by fltmia (`POST /api/faces`), the vectors being
   *     LocalAI's : the two engines share their tag, switching from one to the other needs no re-embedding.
   *
-  * @param engine         "djl", "localai" or "fltmia"
+  * @param engine         "localai" or "fltmia"
   * @param baseUrl        LocalAI or fltmia server base URL (no trailing slash)
   * @param model          face model name, e.g. "face-detect-buffalo-l", "insightface-buffalo-l"
   * @param timeoutSeconds per-request timeout (a cold model load can be slow)
@@ -42,7 +43,6 @@ case class FaceFeaturesConfig(
 )
 
 object FaceFeaturesConfig {
-  val djlEngine     = "djl"
   val localaiEngine = "localai"
   val fltmiaEngine  = "fltmia"
 

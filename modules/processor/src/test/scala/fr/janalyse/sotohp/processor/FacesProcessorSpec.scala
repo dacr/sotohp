@@ -20,7 +20,7 @@ object FacesProcessorSpec extends BaseSpecDefault with TestDatasets {
         result2.status.successful,
         result2.faces.size == 27
       )
-    } //@@ TestAspect.ignore
+    } @@ TestAspect.ifEnvSet("PHOTOS_FLTMIA_BASE_URL") // fltmia serves the models
   )
 
   override def spec: Spec[TestEnvironment & Scope, Any] =

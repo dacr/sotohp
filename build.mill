@@ -67,18 +67,6 @@ object modules extends Module {
     def artifactName = "sotohp-processor"
     def moduleDeps   = Seq(core, imaging)
     def mvnDeps      = Seq(
-      mvn"ai.djl:api:0.36.0",
-      mvn"ai.djl:basicdataset:0.36.0",
-      mvn"ai.djl:model-zoo:0.36.0",
-      mvn"ai.djl.huggingface:tokenizers:0.36.0",
-      mvn"ai.djl.mxnet:mxnet-engine:0.36.0",
-      mvn"ai.djl.mxnet:mxnet-model-zoo:0.36.0",
-      mvn"ai.djl.pytorch:pytorch-engine:0.36.0",
-      mvn"ai.djl.pytorch:pytorch-model-zoo:0.36.0",
-      mvn"ai.djl.tensorflow:tensorflow-engine:0.36.0",
-      mvn"ai.djl.tensorflow:tensorflow-model-zoo:0.36.0",
-      mvn"ai.djl.onnxruntime:onnxruntime-engine:0.36.0",
-      mvn"net.java.dev.jna:jna:5.19.1",
       mvn"com.github.plokhotnyuk.jsoniter-scala::jsoniter-scala-core:2.40.1",
       mvn"com.github.plokhotnyuk.jsoniter-scala::jsoniter-scala-macros:2.40.1"
     )
@@ -119,7 +107,7 @@ object `user-interfaces` extends Module {
     def forkArgs     = Seq("-Xms512m", "-Xmx512m") ++ lmdbJavaOptions
     def mainClass    = Some("fr.janalyse.sotohp.api.ApiApp")
     // The standalone jar (assembly) merges the service registrations of all the libraries instead of
-    // keeping one of them : DJL finds its engines (PyTorch, OnnxRuntime...) and model zoos through them
+    // keeping one of them (ServiceLoader registrations: zio, logging, elastic...)
     def assemblyRules = super.assemblyRules ++ Seq(
       mill.javalib.Assembly.Rule.AppendPattern("META-INF/services/.*", "\n")
     )

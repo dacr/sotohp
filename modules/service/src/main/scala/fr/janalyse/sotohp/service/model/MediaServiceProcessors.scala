@@ -4,7 +4,6 @@ import fr.janalyse.sotohp.processor.*
 import zio.IO
 
 case class MediaServiceProcessors(
-  classifications: IO[ClassificationIssue, ClassificationProcessor],
   faces: IO[FacesDetectionIssue, FacesProcessor],
   faceFeatures: IO[FaceFeaturesIssue, FaceFeaturesProcessor],
   mediaFeatures: IO[MediaFeaturesIssue, MediaFeaturesProcessor],

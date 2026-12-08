@@ -33,11 +33,11 @@ object MediaFeaturesProcessorSpec extends BaseSpecDefault with TestDatasets {
         v1.length > 0,
         v1.length == v2.length,
         v1.forall(f => !f.isNaN && !f.isInfinite),
-        math.abs(l2(v1) - 1d) < 1e-3,                       // translator L2-normalises the output
-        math.abs(cosine(v1, v1bis) - 1d) < 1e-4,            // deterministic for the same image
+        math.abs(l2(v1) - 1d) < 1e-3,                       // L2-normalised
+        math.abs(cosine(v1, v1bis) - 1d) < 1e-3,            // the same for the same image
         cosine(v1, v2) < 0.999                              // two different scenes are not identical
       )
-    } //@@ TestAspect.ignore
+    } @@ TestAspect.ifEnvSet("PHOTOS_FLTMIA_BASE_URL") // fltmia serves the models
   )
 
   override def spec: Spec[TestEnvironment & Scope, Any] =

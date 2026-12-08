@@ -53,7 +53,7 @@ run-compute-face-features:
 	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.ComputeFaceFeatures $(ARGS)
 
 # Robustness of the face engines to head roll, sideways/upside-down photos and low resolution, on a
-# sample of confirmed faces. ARGS="--engines=djl,localai --persons=40 --faces-per-person=4"
+# sample of confirmed faces. ARGS="--engines=fltmia --persons=40 --faces-per-person=4"
 run-face-embedding-drift:
 	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.FaceEmbeddingDrift $(ARGS)
 

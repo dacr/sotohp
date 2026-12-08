@@ -17,7 +17,7 @@
 - **Build Tool:** Mill (Backend), npm (Frontend dependencies).
 - **Runtime:** Java 21.
 - **Frameworks/Libraries:** 
-  - **Scala:** ZIO 2, Tapir 1.13.x, Sttp Client 4, Elastic4s 8.x, DJL (ML), JWT-Scala.
+  - **Scala:** ZIO 2, Tapir 1.13.x, Sttp Client 4, Elastic4s 8.x, JWT-Scala ; the AI models are served by fltmia (faces, objects, embeddings, face features) and the captioner's server, over HTTP.
   - **Frontend:** Next.js, React, @tanstack/react-query, Leaflet, Keycloak-JS.
 - **DevOps:** Docker, Nix.
 

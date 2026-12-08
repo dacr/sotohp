@@ -76,7 +76,7 @@
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = "sha256-3FX4LDP/WdXvg3ussxLlHhgZQqiCgx7pVlAXZnVLBVs=";
+        outputHash = "sha256-K2vATyX5eVgrwf5lXGlcasAPmV9yrqCoxIUYeobzWbo=";
       };
 
       api = stable.stdenvNoCC.mkDerivation {
@@ -255,7 +255,7 @@
             PHOTOS_GEONAMES_DIRECTORY = "${cfg.dataDirectory}/cache/geonames";
             PHOTOS_FILE_SYSTEM_SEARCH_LOCK_DIRECTORY = cfg.lockDirectory;
             SOTOHP_JAVA_OPTS = cfg.javaOptions;
-            # the native libraries the deep learning engines (DJL) download at first use
+            # the native libraries some dependencies extract at first use (formerly DJL's engines)
             LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
             # the file names of the photos are UTF-8 : without it, the accented ones cannot be read
             LANG = "C.UTF-8";

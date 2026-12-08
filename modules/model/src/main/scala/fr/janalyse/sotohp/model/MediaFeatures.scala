@@ -7,8 +7,12 @@ package fr.janalyse.sotohp.model
   *   the photo this vector describes
   * @param features
   *   the embedding, L2-normalised so cosine similarity is a plain dot product
+  * @param model
+  *   the model that computed it (`None` = the historical DJL ResNet-18) ; vectors of different models live in
+  *   different spaces and are never compared
   */
 case class MediaFeatures(
   originalId: OriginalId,
-  features: Array[Float]
+  features: Array[Float],
+  model: Option[String] = None
 )

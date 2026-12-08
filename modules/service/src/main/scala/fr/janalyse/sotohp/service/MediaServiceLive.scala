@@ -6,11 +6,10 @@ import fr.janalyse.sotohp.processor.{
   CaptionIssue,
   CaptionProcessor,
   CaptionServiceUnavailableIssue,
-  ClassificationIssue,
-  ClassificationProcessor,
   FaceFeaturesIssue,
   FaceFeaturesProcessor,
   FaceFeaturesServiceUnavailableIssue,
+  FltmiaUnavailableIssue,
   FacesDetectionIssue,
   FacesProcessor,
   GeoPlaceResolver,
@@ -718,7 +717,7 @@ class MediaServiceLive private (
                      .mapError(err => ServiceInternalIssue(s"Unable to get media features processor : $err"))
       computed  <- processor
                      .extractMediaFeatures(original, extraRotation)
-                     .mapError(err => ServiceInternalIssue(s"Unable to extract media features : $err"))
+                     .mapError(fltmiaIssue("media features"))
       _         <- ZIO.foreachDiscard(computed.features)(mediaFeatures =>
                      collections.mediaFeatures
                        .upsertOverwrite(originalId, mediaFeatures.into[DaoMediaFeatures].transform)
@@ -731,13 +730,19 @@ class MediaServiceLive private (
     logic.uninterruptible
   }
 
+  /** The model the stored whole-image vectors must come from : the others are ignored, and recomputed. */
+  private def mediaFeaturesModel: IO[ServiceIssue, Option[String]] =
+    MediaFeaturesProcessor.configuredModelTag.mapError(err => ServiceInternalIssue(s"Couldn't get the configured media features model : $err"))
+
   override def originalMediaFeatures(originalId: OriginalId): IO[ServiceIssue, Option[OriginalMediaFeatures]] = {
     for {
-      stored <- collections.originalMediaFeatures
-                  .fetch(originalId)
-                  .flatMap(mayBeFound => ZIO.foreach(mayBeFound)(daoMediaFeaturesToMediaFeatures))
-                  .mapError(err => ServiceDatabaseIssue(s"Unable to fetch media features from database: $err"))
-      result <- computeMediaFeatures(originalId).when(stored.isEmpty)
+      current <- mediaFeaturesModel
+      stored  <- collections.originalMediaFeatures
+                   .fetch(originalId)
+                   .map(_.filter(_.model == current)) // computed by another model : done again
+                   .flatMap(mayBeFound => ZIO.foreach(mayBeFound)(daoMediaFeaturesToMediaFeatures))
+                   .mapError(err => ServiceDatabaseIssue(s"Unable to fetch media features from database: $err"))
+      result  <- computeMediaFeatures(originalId).when(stored.isEmpty)
     } yield stored.orElse(result)
   }
 
@@ -848,18 +853,28 @@ class MediaServiceLive private (
   override def placeRecompute(originalId: OriginalId): IO[ServiceIssue, Option[Place]] =
     computePlace(originalId)
 
+  /** The whole-image vectors of the configured model, the only ones comparable with each other. */
   def mediaFeaturesList(): Stream[ServiceStreamIssue, MediaFeatures] = {
-    collections.mediaFeatures
-      .stream()
-      .map(_.transformInto[MediaFeatures])
-      .mapError(err => ServiceStreamInternalIssue(s"Couldn't collect media features : $err"))
+    ZStream
+      .fromZIO(mediaFeaturesModel.mapError(err => ServiceStreamInternalIssue(s"Couldn't get the configured media features model : $err")))
+      .flatMap(current =>
+        collections.mediaFeatures
+          .stream()
+          .filter(_.model == current)
+          .map(_.transformInto[MediaFeatures])
+          .mapError(err => ServiceStreamInternalIssue(s"Couldn't collect media features : $err"))
+      )
   }
 
+  /** The whole-image vector of a photo, when the configured model computed it. */
   def mediaFeaturesGet(originalId: OriginalId): IO[ServiceIssue, Option[MediaFeatures]] = {
-    collections.mediaFeatures
-      .fetch(originalId)
-      .map(_.map(_.transformInto[MediaFeatures]))
-      .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch media features : $err"))
+    for {
+      current <- mediaFeaturesModel
+      stored  <- collections.mediaFeatures
+                   .fetch(originalId)
+                   .map(_.filter(_.model == current).map(_.transformInto[MediaFeatures]))
+                   .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch media features : $err"))
+    } yield stored
   }
 
   override def mediaSimilar(originalId: OriginalId, count: Int): IO[ServiceIssue, List[(OriginalId, Double)]] = {
@@ -1070,29 +1085,19 @@ class MediaServiceLive private (
     } yield result
   }
 
-  def computeClassifications(originalId: OriginalId): IO[ServiceIssue, OriginalClassifications] = {
-    val logic = for {
-      original  <- originalGet(originalId).someOrFail(ServiceDatabaseIssue(s"Couldn't find original : $originalId"))
-      processor <- processors.classifications
-                     .mapError(err => ServiceInternalIssue(s"Unable to get original classifications processor: $err"))
-      computed  <- processor
-                     .classify(original)
-                     .mapError(err => ServiceInternalIssue(s"Unable to extract original classifications : $err"))
-      _         <- collections.classifications
-                     .upsertOverwrite(originalId, computed.into[DaoOriginalClassifications].transform)
-                     .mapError(err => ServiceDatabaseIssue(s"Unable to store computed classifications : $err"))
-    } yield computed
-    logic.uninterruptible
-  }
+  /** The ImageNet classes stored for a photo by DJL's ResNet-101, before its removal : kept and shown, no longer
+    * computed (the zero-shot classification of fltmia, `POST /api/classify`, may take over one day).
+    */
+  override def originalClassifications(originalId: OriginalId): IO[ServiceIssue, Option[OriginalClassifications]] =
+    collections.classifications
+      .fetch(originalId)
+      .flatMap(mayBeFound => ZIO.foreach(mayBeFound)(daoClassificationsToClassifications))
+      .mapError(err => ServiceDatabaseIssue(s"Unable to fetch classification from database: $err"))
 
-  override def originalClassifications(originalId: OriginalId): IO[ServiceIssue, Option[OriginalClassifications]] = {
-    for {
-      stored <- collections.classifications
-                  .fetch(originalId)
-                  .flatMap(mayBeFound => ZIO.foreach(mayBeFound)(daoClassificationsToClassifications))
-                  .mapError(err => ServiceDatabaseIssue(s"Unable to fetch classification from database: $err"))
-      result <- computeClassifications(originalId).when(stored.isEmpty)
-    } yield stored.orElse(result)
+  /** A failure of fltmia itself, told apart so that a synchronization stops asking a server that is down. */
+  private def fltmiaIssue(what: String)(err: Any): ServiceIssue = err match {
+    case unavailable: FltmiaUnavailableIssue => ServiceUnavailableIssue(s"fltmia unavailable : ${unavailable.getMessage}")
+    case other                               => ServiceInternalIssue(s"Unable to extract $what : $other")
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -1117,7 +1122,7 @@ class MediaServiceLive private (
                      .mapError(err => ServiceInternalIssue(s"Unable to get original detected faces processor : $err"))
       computed  <- processor
                      .extractFaces(original)
-                     .mapError(err => ServiceInternalIssue(s"Unable to extract original detected faces : $err"))
+                     .mapError(fltmiaIssue("original detected faces"))
       _         <- collections.originalFaces
                      .upsertOverwrite(originalId, computed.into[DaoOriginalFaces].transform)
                      .mapError(err => ServiceDatabaseIssue(s"Unable to store computed faces : $err"))
@@ -1352,7 +1357,7 @@ class MediaServiceLive private (
                      .mapError(err => ServiceInternalIssue(s"Unable to get original detected objects processor : $err"))
       computed  <- processor
                      .extractObjects(original)
-                     .mapError(err => ServiceInternalIssue(s"Unable to extract original detected objects : $err"))
+                     .mapError(fltmiaIssue("original detected objects"))
       _         <- collections.objects
                      .upsertOverwrite(originalId, computed.into[DaoOriginalDetectedObjects].transform)
                      .mapError(err => ServiceDatabaseIssue(s"Unable to store computed detected objects : $err"))
@@ -2155,12 +2160,11 @@ class MediaServiceLive private (
     val logic      = for {
       _ <- synchronizeLocalStep("Normalization", original)(originalNormalized(originalId)) // first, the other processors work from the normalized rendition
       _ <- synchronizeLocalStep("Miniatures", original)(originalMiniatures(originalId))
-      _ <- synchronizeLocalStep("Faces detection", original)(originalFaces(originalId))
+      _ <- synchronizeRemoteStep(breaker, "Faces detection", original)(originalFaces(originalId))(_.exists(_.status.successful))
       _ <- synchronizeRemoteStep(breaker, "Face features", original)(originalFacesFeatures(originalId))(_.exists(_.features.nonEmpty))
-      _ <- synchronizeLocalStep("Media features", original)(originalMediaFeatures(originalId))
+      _ <- synchronizeRemoteStep(breaker, "Media features", original)(originalMediaFeatures(originalId))(_.exists(_.features.isDefined))
       _ <- synchronizeRemoteStep(breaker, "Caption", original)(originalCaption(originalId))(_.exists(_.status.successful)) // no-op unless the captioner is enabled
-      _ <- synchronizeLocalStep("Classifications", original)(originalClassifications(originalId))
-      _ <- synchronizeLocalStep("Objects detection", original)(originalObjects(originalId))
+      _ <- synchronizeRemoteStep(breaker, "Objects detection", original)(originalObjects(originalId))(_.exists(_.status.successful))
     } yield input
     logic @@ LogContext.media(input.media)
   }
@@ -3073,7 +3077,6 @@ object MediaServiceLive {
   } yield collections
 
   def setupProcessors() = for {
-    classificationProcessor <- ClassificationProcessor.allocate().memoize
     facesProcessor          <- FacesProcessor.allocate().memoize
     featuresProcessor       <- FaceFeaturesProcessor.allocate().memoize
     mediaFeaturesProcessor  <- MediaFeaturesProcessor.allocate().memoize
@@ -3081,7 +3084,6 @@ object MediaServiceLive {
     geoPlaceResolver        <- GeoPlaceResolver.allocate().memoize
     captionProcessor        <- CaptionProcessor.allocate().memoize
     processors               = MediaServiceProcessors(
-                                 classifications = classificationProcessor,
                                  faces = facesProcessor,
                                  faceFeatures = featuresProcessor,
                                  mediaFeatures = mediaFeaturesProcessor,

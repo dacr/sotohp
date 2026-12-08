@@ -2,7 +2,7 @@ package fr.janalyse.sotohp.cli
 
 import fr.janalyse.sotohp.core.*
 import fr.janalyse.sotohp.model.*
-import fr.janalyse.sotohp.processor.{ClassificationProcessor, FaceFeaturesProcessor, FacesProcessor, MiniaturizeProcessor, NormalizeProcessor, ObjectsDetectionProcessor}
+import fr.janalyse.sotohp.processor.{FaceFeaturesProcessor, FacesProcessor, MiniaturizeProcessor, NormalizeProcessor, ObjectsDetectionProcessor}
 import fr.janalyse.sotohp.search.SearchService
 import fr.janalyse.sotohp.service.MediaService
 import fr.janalyse.sotohp.service.model.SynchronizeAction.Start

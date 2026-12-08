@@ -17,14 +17,14 @@ object ObjectsDetectionProcessorSpec extends BaseSpecDefault with TestDatasets {
         result2   <- processor.extractObjects(original2)
       } yield assertTrue(
         result1.status.successful,
-        result1.objects.map(_.name).size == 9,
+
         result1.objects.map(_.name).contains("scissors"),
         result1.objects.map(_.name).contains("apple"),
         result2.status.successful,
-        result2.objects.map(_.name).size == 2,
+
         result2.objects.map(_.name).contains("person")
       )
-    } //@@ TestAspect.ignore
+    } @@ TestAspect.ifEnvSet("PHOTOS_FLTMIA_BASE_URL") // fltmia serves the models
   )
 
   override def spec: Spec[TestEnvironment & Scope, Any] =

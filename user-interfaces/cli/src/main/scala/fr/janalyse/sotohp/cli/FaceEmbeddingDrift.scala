@@ -53,7 +53,7 @@ object FaceEmbeddingDrift extends CommonsCLI {
   private def parse(args: Chunk[String]): Params = {
     def value(name: String): Option[String] = args.collectFirst { case s if s.startsWith(s"--$name=") => s.stripPrefix(s"--$name=") }
     Params(
-      engines = value("engines").map(_.split(",").toList.map(_.trim).filter(_.nonEmpty)).getOrElse(List(FaceFeaturesConfig.djlEngine, FaceFeaturesConfig.localaiEngine)),
+      engines = value("engines").map(_.split(",").toList.map(_.trim).filter(_.nonEmpty)).getOrElse(List(FaceFeaturesConfig.fltmiaEngine)),
       persons = value("persons").flatMap(_.toIntOption).getOrElse(40).max(2),
       facesPerPerson = value("faces-per-person").flatMap(_.toIntOption).getOrElse(4).max(2),
       minFaceSize = value("min-face-size").flatMap(_.toIntOption).getOrElse(80),
