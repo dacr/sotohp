@@ -53,8 +53,10 @@ case class FaceClusteringQuality(clusterCount: Int, clusteredCount: Int, largest
   */
 object FeaturesClustering {
 
-  /** The default photo clustering parameters. */
-  val mediaDefaults: ClusteringParams = ClusteringParams(radius = 0.16)
+  /** The default photo clustering parameters, tuned for `qwen3-vl-embedding-2b` vectors (`--sweep`, 2026-12-09): from
+    * 0.08 up, chains of similar photos merge into clusters of thousands (0.16, the ResNet-18 radius, makes one of 34000).
+    */
+  val mediaDefaults: ClusteringParams = ClusteringParams(radius = 0.07)
 
   /** The default face clustering parameters, the radius from the matching profile of the current face model. */
   def faceDefaults(): ZIO[MediaService, Exception, ClusteringParams] =

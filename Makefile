@@ -32,7 +32,8 @@ run-stats:
 run-compute-media-features:
 	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.ComputeMediaFeatures $(ARGS)
 
-# (Re)build the clusters of visually similar photos. Pass e.g. ARGS="--radius=0.16 --minPts=3".
+# (Re)build the clusters of visually similar photos. Pass e.g. ARGS="--radius=0.07 --minPts=3", or
+# ARGS="--sweep=0.04,0.06,0.08,0.1" to compare radii (after a change of model) without storing anything.
 run-media-features-clustering:
 	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.MediaFeaturesClustering $(ARGS)
 
