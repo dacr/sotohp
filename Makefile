@@ -14,6 +14,11 @@ run-face-inference:
 run-face-inference-evaluate:
 	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.FaceInferenceEvaluate --fork-args "-Xms512m -Xmx4g" $(ARGS)
 
+# Would the faces lacking a vector be worth embedding anyway, aligned on their box by fltmia's landmark model
+# (fallback_box) ? Face inference on the fallback vectors of identified and unidentified faces, nothing stored.
+run-face-fallback-evaluate:
+	mill --no-server user-interfaces.cli.runMain fr.janalyse.sotohp.cli.FaceFallbackEvaluate $(ARGS)
+
 run-face-fix:
 	mill user-interfaces.cli.runMain fr.janalyse.sotohp.cli.FacesFix
 

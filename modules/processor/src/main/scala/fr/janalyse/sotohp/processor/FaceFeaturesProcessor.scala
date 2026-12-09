@@ -147,7 +147,8 @@ private object LocalAIFaceEmbedRequest  { given JsonValueCodec[LocalAIFaceEmbedR
 private object LocalAIFaceEmbedResponse { given JsonValueCodec[LocalAIFaceEmbedResponse] = JsonCodecMaker.make }
 
 // fltmia /api/faces wire types (only the fields we use) : the faces found, the most confident first.
-private case class FltmiaFacesRequest(model: String, image: String)
+private case class FltmiaBox(x: Double, y: Double, width: Double, height: Double)
+private case class FltmiaFacesRequest(model: String, image: String, fallback_box: Option[FltmiaBox] = None)
 private case class FltmiaFace(embedding: Array[Float] = Array.empty, score: Float = 0f)
 private case class FltmiaFacesResponse(faces: List[FltmiaFace] = Nil)
 private object FltmiaFacesRequest  { given JsonValueCodec[FltmiaFacesRequest] = JsonCodecMaker.make }
@@ -215,7 +216,25 @@ class LocalAIFaceFeaturesProcessor(config: FaceFeaturesConfig) extends FaceFeatu
       .mapError(err => FaceFeaturesExtractIssue(s"Couldn't extract face from image [$x, $y, $width, $height]", err))
   }
 
-  override def embedCrop(crop: BufferedImage): IO[CoreIssue, Option[Array[Float]]] = {
+  override def embedCrop(crop: BufferedImage): IO[CoreIssue, Option[Array[Float]]] = embedCrop(crop, None)
+
+  /** Embeds `face` cut from `image` as [[faceCrop]] does, telling fltmia where the face is in the crop
+    * (`fallback_box`) : a face its detector misses is aligned there by its landmark model instead of being
+    * dropped. fltmia only.
+    */
+  def embedFaceOnBox(face: Face, image: BufferedImage): IO[CoreIssue, Option[Array[Float]]] = {
+    val (x, y, width, height) = LocalAIFaceFeaturesProcessor.marginRectangle(face.box, image.getWidth, image.getHeight, config.cropMargin)
+    val box                   = FltmiaBox(
+      x = (face.box.x.value * image.getWidth - x) / width,
+      y = (face.box.y.value * image.getHeight - y) / height,
+      width = face.box.width.value * image.getWidth / width,
+      height = face.box.height.value * image.getHeight / height
+    )
+    if (!fltmia) ZIO.fail(FaceFeaturesGeneralIssue("Aligning a face on its box needs the fltmia engine"))
+    else faceCrop(face, image).flatMap(crop => embedCrop(crop, Some(box)))
+  }
+
+  private def embedCrop(crop: BufferedImage, fallbackBox: Option[FltmiaBox]): IO[CoreIssue, Option[Array[Float]]] = {
     for {
       jpeg     <- ZIO
                     .attemptBlocking {
@@ -225,17 +244,17 @@ class LocalAIFaceFeaturesProcessor(config: FaceFeaturesConfig) extends FaceFeatu
                     }
                     .mapError(err => FaceFeaturesExtractIssue("Couldn't encode face image", err))
       dataUri   = s"data:image/jpeg;base64,${Base64.getEncoder.encodeToString(jpeg)}"
-      embedding <- requestEmbedding(dataUri)
+      embedding <- requestEmbedding(dataUri, fallbackBox)
     } yield embedding
   }
 
   private val fltmia = config.engine == FaceFeaturesConfig.fltmiaEngine
   private val server = if (fltmia) "fltmia" else "LocalAI"
 
-  private def requestEmbedding(dataUri: String): IO[CoreIssue, Option[Array[Float]]] = {
+  private def requestEmbedding(dataUri: String, fallbackBox: Option[FltmiaBox]): IO[CoreIssue, Option[Array[Float]]] = {
     // fltmia : the faces found in the crop, the most confident first, none when there is none
     val (path, payload) =
-      if (fltmia) ("/api/faces", writeToArray(FltmiaFacesRequest(model = config.model, image = dataUri)))
+      if (fltmia) ("/api/faces", writeToArray(FltmiaFacesRequest(model = config.model, image = dataUri, fallback_box = fallbackBox)))
       else ("/v1/face/embed", writeToArray(LocalAIFaceEmbedRequest(model = config.model, img = dataUri)))
     val request = HttpRequest
       .newBuilder()

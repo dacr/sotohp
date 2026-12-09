@@ -138,10 +138,13 @@ object FaceInference {
     }
   }
 
-  def identifyFaceWithConsensus(profile: FaceMatchingProfile, vectorIndex: LMDBVectorIndex[FaceId], knownFaceById: Map[FaceId, Face], ignoredFaces: Chunk[(Face, FaceFeatures)], facesPerPerson: Map[PersonId, Int])(
+  /** The person `face` would be given, and its distance to them, by the rule [[identifyFaceWithConsensus]] applies ;
+    * stores nothing.
+    */
+  def bestCandidate(profile: FaceMatchingProfile, vectorIndex: LMDBVectorIndex[FaceId], knownFaceById: Map[FaceId, Face], ignoredFaces: Chunk[(Face, FaceFeatures)], facesPerPerson: Map[PersonId, Int])(
     face: Face,
     faceFeatures: FaceFeatures
-  ): ZIO[MediaService, Exception, Boolean] = {
+  ): UIO[Option[(id: PersonId, dist: Double)]] = {
     for {
       nearest                                            <- vectorIndex.searchApproximate(faceFeatures.features, k = nearestCandidatesToConsider, ef = Some(candidateSearchEf)).orDieWith(err => new RuntimeException(err.toString))
       // Score each *person* among the candidates rather than each face: whoever owns the closest faces overall, not
@@ -174,6 +177,15 @@ object FaceInference {
             Option.when(bestDistance <= effectiveMax && (runnerUpDistance - bestDistance) >= effectiveMargin)(bestPerson -> bestDistance)
           }
       }
+    } yield bestCandidate
+  }
+
+  def identifyFaceWithConsensus(profile: FaceMatchingProfile, vectorIndex: LMDBVectorIndex[FaceId], knownFaceById: Map[FaceId, Face], ignoredFaces: Chunk[(Face, FaceFeatures)], facesPerPerson: Map[PersonId, Int])(
+    face: Face,
+    faceFeatures: FaceFeatures
+  ): ZIO[MediaService, Exception, Boolean] = {
+    for {
+      bestCandidate    <- FaceInference.bestCandidate(profile, vectorIndex, knownFaceById, ignoredFaces, facesPerPerson)(face, faceFeatures)
 
       now              <- Clock.currentDateTime
       inferredPersonId  = bestCandidate.map(_.id)
