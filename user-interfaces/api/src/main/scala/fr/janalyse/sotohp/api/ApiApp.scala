@@ -2820,14 +2820,42 @@ object ApiApp extends ZIOAppDefault {
     else if (path.startsWith("/_next/static/")) Some("public, max-age=31536000, immutable")
     else Some("no-cache")
 
+  /** Browsers kept the files served before `uiCacheControl` existed (no Cache-Control, dated 1970 : heuristically
+    * fresh for years), the route payloads (`__next.*.txt?_rsc=...`, the same URLs from one build to the next) above
+    * all, and used them without asking. Every browser gets its cache for the site cleared once, on its first page
+    * load without this cookie ; bump the cookie's value to clear them all again.
+    */
+  val uiCacheResetCookie = "sotohp-ui-cache"
+  val uiCacheResetValue  = "2026-12-13"
+
   val uiCacheControl: zio.http.HandlerAspect[Any, Unit] =
     zio.http.HandlerAspect.interceptHandlerStateful(
-      zio.http.Handler.fromFunction[zio.http.Request](request => (request.url.path.encode, (request, ())))
+      zio.http.Handler.fromFunction[zio.http.Request] { request =>
+        val cacheReset = !request.cookie(uiCacheResetCookie).exists(_.content == uiCacheResetValue)
+        ((request.url.path.encode, cacheReset), (request, ()))
+      }
     )(
-      zio.http.Handler.fromFunction[(String, zio.http.Response)] { (path, response) =>
+      zio.http.Handler.fromFunction[((String, Boolean), zio.http.Response)] { case ((path, cacheReset), response) =>
         uiCacheControlFor(path) match {
           case Some(value) if response.status.isSuccess || response.status == zio.http.Status.NotModified =>
-            response.addHeader(zio.http.Header.Custom("Cache-Control", value))
+            // a page, 304 included (no content type then) : a route, not a file
+            val page = !path.startsWith("/_next/") && (path.endsWith(".html") || !path.split('/').lastOption.exists(_.contains('.')))
+            val withCacheControl = response.addHeader(zio.http.Header.Custom("Cache-Control", value))
+            if (!(cacheReset && page)) withCacheControl
+            else
+              withCacheControl
+                .addHeader(zio.http.Header.Custom("Clear-Site-Data", "\"cache\""))
+                .addCookie(
+                  zio.http.Cookie.Response(
+                    uiCacheResetCookie,
+                    uiCacheResetValue,
+                    path = Some(zio.http.Path.root),
+                    maxAge = Some(java.time.Duration.ofDays(3650)),
+                    isSecure = false, // the plain http address of the home network too
+                    isHttpOnly = true,
+                    sameSite = Some(zio.http.Cookie.SameSite.Lax)
+                  )
+                )
           case _                                                                                          => response
         }
       }
