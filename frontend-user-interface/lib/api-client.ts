@@ -180,6 +180,10 @@ export class ApiClient {
   updateMediaStarred(mediaAccessKey: string, state: boolean): Promise<void> {
     return this.request(`/api/media/${encodeURIComponent(mediaAccessKey)}/starred?state=${state}`, { method: "PUT" });
   }
+  /** Asks the image-to-text model for a new auto description, answered once it is done (a few seconds or more). */
+  recomputeMediaAutoDescription(mediaAccessKey: string): Promise<Media> {
+    return this.request(`/api/media/${encodeURIComponent(mediaAccessKey)}/auto-description`, { method: "POST" });
+  }
   getMediaFaces(mediaAccessKey: string): Promise<OriginalFaces> {
     return this.request(`/api/media/${encodeURIComponent(mediaAccessKey)}/faces`);
   }

@@ -41,3 +41,23 @@ export function onWriteLockChanged(listener: () => void): () => void {
 export function writeLockChanged() {
   changeListeners.forEach((listener) => listener());
 }
+
+// whether the writes are allowed right now (no lock, or unlocked), as last known by <WriteLockControl>, for the
+// actions shown only then (useWritesAllowed)
+let writesAllowed = false;
+const allowedListeners = new Set<() => void>();
+
+export function setWritesAllowed(allowed: boolean) {
+  if (allowed === writesAllowed) return;
+  writesAllowed = allowed;
+  allowedListeners.forEach((listener) => listener());
+}
+
+export function getWritesAllowed(): boolean {
+  return writesAllowed;
+}
+
+export function onWritesAllowedChanged(listener: () => void): () => void {
+  allowedListeners.add(listener);
+  return () => allowedListeners.delete(listener);
+}

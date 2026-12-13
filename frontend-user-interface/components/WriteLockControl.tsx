@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { UnlockRefusedError, type WriteLock } from "../lib/api-client";
 import { useAuth } from "../lib/keycloak-auth";
 import { showError, showSuccess } from "../lib/toast";
-import { onWriteLockChanged, setUnlockAsker } from "../lib/write-lock";
+import { onWriteLockChanged, setUnlockAsker, setWritesAllowed } from "../lib/write-lock";
 import { Modal } from "./Modal";
 
 function timeOf(iso: string | undefined): string {
@@ -33,6 +33,8 @@ export function WriteLockControl() {
   }, [api]);
 
   useEffect(refresh, [refresh]);
+  // shared with the actions shown only while the writes are allowed
+  useEffect(() => setWritesAllowed(!!status && (!status.enabled || status.unlocked)), [status]);
   // the PIN code changed from the settings
   useEffect(() => onWriteLockChanged(refresh), [refresh]);
 

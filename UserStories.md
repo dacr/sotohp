@@ -134,6 +134,10 @@ The Viewer shows one media at a time with a large image area and an info sidebar
   - **Keywords** — shown as chips.
 
 ### Editing media
+- **As a user, I can ask for a new auto description** of the current photo with
+  the ↻ button next to it, shown while modifications are unlocked : the
+  image-to-text model describes it again, replacing the previous one, and the
+  search follows.
 - **As a user, I can edit the current photo** via a modal:
   - Edit **description**, **shoot date/time**, and **keywords** (chip editor).
   - Set a **user-defined location** on an interactive map: click or drag a

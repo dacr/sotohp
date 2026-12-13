@@ -826,6 +826,47 @@ object ApiApp extends ZIOAppDefault {
       )
   // -------------------------------------------------------------------------------------------------------------------
 
+  /** Asks the captioner for a new auto description of the media (replacing the stored one), then
+    * publishes the media again to the search engine. Waits for the model's answer.
+    */
+  def mediaAutoDescriptionRecomputeLogic(accessKey: MediaAccessKey): ZIO[ApiEnv, ApiIssue, ApiMedia] =
+    for {
+      mediaTuple <- MediaService
+                      .mediaGet(accessKey)
+                      .logError("Couldn't get media")
+                      .mapError(err => ApiInternalError("Couldn't get media"))
+                      .someOrFail(ApiResourceNotFound("Couldn't find media"))
+      originalId  = mediaTuple.media.original.id
+      _          <- MediaService
+                      .originalCaptionRecompute(originalId)
+                      .logError("Couldn't recompute the auto description")
+                      .mapError(err => ApiInternalError(s"Couldn't recompute the auto description : ${err.getMessage}"))
+      _          <- MediaService
+                      .searchPublish(originalId)
+                      .logError("Couldn't publish the new auto description to the search engine")
+                      .ignore // the search engine follows at the next reindex
+      _          <- EventBusService.publish(ApiEvent("media", Some(accessKey.toString), ApiEventAction.updated))
+      media      <- mediaGetLogic(accessKey)
+    } yield media
+
+  val mediaAutoDescriptionRecomputeEndpoint =
+    secureMediaEndpoint()
+      .name("Recompute media auto description")
+      .summary("Ask the image-to-text model for a new auto description of the given media")
+      .post
+      .in(path[String]("mediaAccessKey"))
+      .in("auto-description")
+      .out(jsonBody[ApiMedia])
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawMediaAccessKey =>
+          extractMediaAccessKey(rawMediaAccessKey)
+            .flatMap(mediaAccessKey => mediaAutoDescriptionRecomputeLogic(mediaAccessKey))
+      )
+  // -------------------------------------------------------------------------------------------------------------------
+
   enum WhichMedia {
     case Original
     case Normalized
@@ -2638,6 +2679,7 @@ object ApiApp extends ZIOAppDefault {
     mediaSearchEndpoint,
     mediaUpdateEndpoint,
     mediaUpdateStarredEndpoint,
+    mediaAutoDescriptionRecomputeEndpoint,
     mediaContentGetOriginalEndpoint,
     mediaContentGetNormalizedEndpoint,
     mediaContentGetMiniatureEndpoint,
@@ -2731,10 +2773,65 @@ object ApiApp extends ZIOAppDefault {
   // intercept `/api/.../content/...` image fetches and inject the Authorization header — with no
   // special-casing needed. Both HEAD and GET are exposed: Next's <Link> prefetching HEADs a
   // route before fetching it, which a GET-only endpoint answers with 405.
+  //
+  // Deployed, the UI comes from the nix store, where every file is dated 1970 : tapir's default ETag (modification
+  // time and size) stayed the same across deploys for a rebuilt file of unchanged size - Next's hashed names are
+  // fixed length - so browsers kept old pages and route payloads pointing at chunks gone with the previous build
+  // (tabs that no longer switched). The ETag is the file's content hash instead, computed once per file. A missing
+  // file (a name with an extension, or anything under _next/) is a 404, not the SPA fallback page : answering HTML
+  // for a script broke the navigation silently. The cache headers come with `uiCacheControl`.
   def htmlStaticAssets(uiBaseDir: String): List[ZServerEndpoint[ApiEnv, Any]] = {
-    val options = FilesOptions.default[Task].defaultFile(List("index.html"))
+    val base    = Path.of(uiBaseDir)
+    val options = FilesOptions
+      .default[Task]
+      .defaultFile(List("index.html"))
+      .calculateETag(uiFileETag)
+      .fileFilter(segments => !uiMissingFile(base, segments))
     staticFilesServerEndpoints[Task](emptyInput)(uiBaseDir, options).map(_.widen[ApiEnv])
   }
+
+  private val uiFileDigests = new java.util.concurrent.ConcurrentHashMap[String, String]()
+
+  def uiFileETag(range: Option[sttp.tapir.RangeValue])(url: java.net.URL): Task[Option[sttp.model.headers.ETag]] =
+    ZIO.attemptBlocking {
+      val connection = url.openConnection()
+      val key        = s"$url|${connection.getLastModified}|${connection.getContentLengthLong}" // a dev rebuild changes them
+      val digest     = uiFileDigests.computeIfAbsent(
+        key,
+        _ => {
+          val bytes = scala.util.Using.resource(url.openStream())(_.readAllBytes())
+          java.security.MessageDigest.getInstance("SHA-256").digest(bytes).take(16).map("%02x".format(_)).mkString
+        }
+      )
+      Some(sttp.model.headers.ETag(range.fold(digest)(r => s"$digest-${r.start.getOrElse(0L)}-${r.end.getOrElse(r.fileSize)}")))
+    }
+
+  /** A request for a file (a name with an extension, or anything under _next/) that isn't there. */
+  def uiMissingFile(base: Path, segments: List[String]): Boolean =
+    segments.nonEmpty &&
+      (segments.head == "_next" || segments.last.contains('.')) &&
+      !java.nio.file.Files.exists(base.resolve(segments.mkString("/")).normalize())
+
+  /** Next's hashed assets (`/_next/static/`) never change : cached for good. The pages and route payloads keep their
+    * names across builds : always revalidated (against their content ETag). The API answers set their own headers.
+    */
+  def uiCacheControlFor(path: String): Option[String] =
+    if (path.startsWith("/api/") || path.startsWith("/docs")) None
+    else if (path.startsWith("/_next/static/")) Some("public, max-age=31536000, immutable")
+    else Some("no-cache")
+
+  val uiCacheControl: zio.http.HandlerAspect[Any, Unit] =
+    zio.http.HandlerAspect.interceptHandlerStateful(
+      zio.http.Handler.fromFunction[zio.http.Request](request => (request.url.path.encode, (request, ())))
+    )(
+      zio.http.Handler.fromFunction[(String, zio.http.Response)] { (path, response) =>
+        uiCacheControlFor(path) match {
+          case Some(value) if response.status.isSuccess || response.status == zio.http.Status.NotModified =>
+            response.addHeader(zio.http.Header.Custom("Cache-Control", value))
+          case _                                                                                          => response
+        }
+      }
+    )
 
   def buildFrontRoutes: IO[Throwable, List[ZServerEndpoint[ApiEnv, Any]]] = for {
     dir       <- ApiConfig.config.map(_.clientResourcesPath)
@@ -2757,7 +2854,7 @@ object ApiApp extends ZIOAppDefault {
     frontRoutes <- buildFrontRoutes
     _           <- ZIO.logInfo("Front routes are ready")
     allRoutes    = apiRoutes ++ apiDocRoutes ++ frontRoutes
-    httpApp      = ZioHttpInterpreter().toHttp(allRoutes) @@ writeGate
+    httpApp      = ZioHttpInterpreter().toHttp(allRoutes) @@ writeGate @@ uiCacheControl
     _           <- ZIO.logInfo("All routes are ready")
     _           <- syncStatusBroadcaster.forkDaemon
     zservice    <- Server.serve(httpApp)
