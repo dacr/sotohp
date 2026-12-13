@@ -86,7 +86,7 @@ object MediaServiceMoveTest extends BaseSpecDefault {
         nowMillis - changedAt < 3600L * 1000,             // but the change time is recent
         movedStatus.movedCount == 1,
         movedStatus.toProcessCount == 0, // already processed, nothing to do again
-        movedStatus.problemCount == 0,
+        movedStatus.problemCount == movedStatus.unavailableSteps.size, // none but an AI server down, the pending analyses being retried
         afterMove.original.id == before.original.id,
         afterMove.description.contains(MediaDescription("Jura")),
         afterMove.starred == Starred(true),

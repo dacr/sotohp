@@ -36,6 +36,9 @@ class MediaFeaturesProcessor(fltmia: Fltmia) extends Processor {
 
   override def close(): Unit = ()
 
+  /** Loads the model on fltmia ahead of a batch of photos. Never fails. */
+  def warmUp(): UIO[Boolean] = fltmia.warmUp(fltmia.config.mediaFeaturesModel)
+
   /** The tag stored with the vectors this processor computes. */
   def modelTag: Option[String] = Some(fltmia.config.mediaFeaturesModel)
 

@@ -24,7 +24,7 @@ object SynchronizeAndProcess extends CommonsCLI {
         Scope.default
       )
 
-  // every 30s while it runs - the remaining time is known once the scan is done, while processing the new medias
+  // every 30s while it runs - the remaining time is known once the scan is done, while processing then analysing the new medias
   val progress = MediaService
     .synchronizeStatus()
     .flatMap(status =>
@@ -32,6 +32,8 @@ object SynchronizeAndProcess extends CommonsCLI {
         "phase"     -> status.phase,
         "checked"   -> status.checkedCount,
         "processed" -> s"${status.processedCount}/${status.toProcessCount}",
+        "analysed"  -> s"${status.analysedCount + status.analysisDeferredCount}/${status.toAnalyseCount}",
+        "step"      -> status.analysisStep.map(step => s"${step.name} ${step.processedCount}/${step.totalCount}").getOrElse("-"),
         "remaining" -> status.remainingSeconds.map(s => Duration.fromSeconds(s).render).getOrElse("-"),
         "problems"  -> status.problemCount
       )
@@ -47,6 +49,8 @@ object SynchronizeAndProcess extends CommonsCLI {
           "outcome"   -> run.outcome,
           "checked"   -> run.checkedCount,
           "processed" -> s"${run.processedCount}/${run.toProcessCount}",
+          "analysed"  -> s"${run.analysedCount}/${run.toAnalyseCount}",
+          "deferred"  -> run.analysisDeferredCount,
           "problems"  -> run.problemCount,
           "failure"   -> run.failure.getOrElse("-")
         )

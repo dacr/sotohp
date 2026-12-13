@@ -348,14 +348,25 @@ Stores are the on-disk photo source directories that feed the library.
   (faces and identified persons, description, keywords, star, captions,
   portfolios...) and joins the bag of its new directory. A copy of a file still
   present at its former path is a new photo.
+- **As a user, I see my new photos quickly:** they are made searchable first
+  (miniatures, places, search index : no AI model involved), then analysed by
+  the AI models (faces, objects, visual similarity, captions), which only
+  enrich them once done.
+  - The analysis runs one AI model at a time over chunks of photos, so the AI
+    server shared with other applications doesn't switch models at every photo.
+  - Photos whose analysis couldn't be done (synchronization stopped, AI server
+    down) stay pending : the next synchronization, quick or full, analyses
+    them.
 - **As a user, I can monitor a running synchronization:**
   - Live status shows whether it's running, the elapsed duration, the
-    processed / checked item counts, the moved files relinked, and the
+    processed / checked item counts, the moved files relinked, the AI analysis
+    progress (model in use, medias left pending), the remaining time, and the
     last-update time.
   - The status polls automatically while the tab is open and stops when I leave.
   - The button is disabled while a sync is running.
-  - When a run finishes, cached lookups are invalidated so newly indexed media
-    appear without a manual reload.
+  - When the new medias are published (before their AI analysis) and when a run
+    finishes, cached lookups are invalidated so newly indexed media appear
+    without a manual reload.
 
 ## 11b. Settings — Faces and similarity
 

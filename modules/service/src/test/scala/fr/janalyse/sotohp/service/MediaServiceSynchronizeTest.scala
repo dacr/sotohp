@@ -2,7 +2,7 @@ package fr.janalyse.sotohp.service
 
 import fr.janalyse.sotohp.model.*
 import fr.janalyse.sotohp.search.SearchService
-import fr.janalyse.sotohp.service.model.{KeywordRules, SynchronizeOutcome, SynchronizePhase, SynchronizeStatus}
+import fr.janalyse.sotohp.service.model.{KeywordRules, SynchronizeAnalysisStep, SynchronizeOutcome, SynchronizePhase, SynchronizeStatus}
 import fr.janalyse.sotohp.service.model.SynchronizeAction.{Start, WaitForCompletion}
 import wvlet.airframe.ulid.ULID
 import zio.*
@@ -66,7 +66,11 @@ object MediaServiceSynchronizeTest extends BaseSpecDefault {
         originals == originalsAgain,
         bags == bagsAgain,
         states != statesAgain,                    // originalLastChecked should differ :
-        states == statesAgain.map(_.copy(originalLastChecked = LastChecked(epoch))),
+        // the medias left pending analysis (AI server down) are analysed and published again by the second run
+        states.map(_.copy(mediaLastSynchronized = None)) == statesAgain.map(_.copy(originalLastChecked = LastChecked(epoch), mediaLastSynchronized = None)),
+        firstStatus.analysisDeferredCount > 0 || states == statesAgain.map(_.copy(originalLastChecked = LastChecked(epoch))),
+        states.forall(_.mediaLastSynchronized.isDefined),
+        states.count(_.mediaAnalysisPending) == firstStatus.analysisDeferredCount,
         mediasAgain == medias,
         keywords.size == 19,
         !firstStatus.running,
@@ -76,11 +80,15 @@ object MediaServiceSynchronizeTest extends BaseSpecDefault {
         firstStatus.toProcessCount == 13,
         firstStatus.processedCount == 13,
         firstStatus.indexedCount == 13,
+        firstStatus.toAnalyseCount == 13,
+        firstStatus.analysedCount + firstStatus.analysisDeferredCount == 13,
+        firstStatus.analysisStep.isEmpty,
         firstStatus.unreadableCount == 0,
         secondStatus.lastRun.map(_.outcome).contains(SynchronizeOutcome.Completed),
         secondStatus.checkedCount == 13,
         secondStatus.toProcessCount == 0, // everything already synchronized
-        secondStatus.processedCount == 0
+        secondStatus.processedCount == 0,
+        secondStatus.toAnalyseCount == firstStatus.analysisDeferredCount // only the ones left pending
       )
     },
     test("remaining time estimation") {
@@ -91,6 +99,16 @@ object MediaServiceSynchronizeTest extends BaseSpecDefault {
         SynchronizeStatus.estimateRemainingSeconds(processing, Seq(0L, 2_000L, 4_000L), 5_000L).contains(15L),             // the next one is half done
         SynchronizeStatus.estimateRemainingSeconds(processing, Seq(0L, 2_000L, 4_000L), 30_000L).exists(_ > 16L),          // stalled : grows
         SynchronizeStatus.estimateRemainingSeconds(processing.copy(phase = SynchronizePhase.Scanning), Seq(0L, 2_000L), 2_000L).isEmpty
+      )
+    },
+    test("remaining time estimation while analysing") {
+      val step      = SynchronizeAnalysisStep("Captions", 4, 4, 10, 200)
+      val analysing = SynchronizeStatus.empty.copy(running = true, phase = SynchronizePhase.Analysing, toAnalyseCount = 1000, analysedCount = 190, analysisDeferredCount = 10, analysisStep = Some(step))
+      assertTrue(
+        SynchronizeStatus.estimateRemainingSeconds(analysing.copy(analysedCount = 0, analysisDeferredCount = 0), Seq(0L), 5_000L).isEmpty, // no chunk done yet
+        SynchronizeStatus.estimateRemainingSeconds(analysing, Seq(0L, 200_000L), 200_000L).contains(800L),                               // 800 left at 1s each
+        SynchronizeStatus.estimateRemainingSeconds(analysing, Seq(0L, 200_000L), 300_000L).contains(700L),                               // half of the current chunk done
+        SynchronizeStatus.estimateRemainingSeconds(analysing, Seq(0L, 200_000L), 900_000L).contains(600L)                                // stalled : never below the chunks after it
       )
     }
   )

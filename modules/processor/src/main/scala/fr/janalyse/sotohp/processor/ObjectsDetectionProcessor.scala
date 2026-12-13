@@ -31,6 +31,9 @@ class ObjectsDetectionProcessor(fltmia: Fltmia) extends Processor {
 
   override def close(): Unit = ()
 
+  /** Loads the model on fltmia ahead of a batch of photos. Never fails. */
+  def warmUp(): UIO[Boolean] = fltmia.warmUp(fltmia.config.objectsModel)
+
   private def doDetectObjects(dataUri: String): IO[CoreIssue, List[Something]] = {
     val request = FltmiaObjectsRequest(model = fltmia.config.objectsModel, image = dataUri, min_score = fltmia.config.objectsMinScore)
     fltmia

@@ -57,12 +57,31 @@ export function processingPercent(status: SynchronizeStatus): number | null {
   return Math.min(100, (100 * status.processedCount) / status.toProcessCount);
 }
 
+/** Medias the AI analysis went through so far, analysed or left pending for the next run. */
+export function analysisDone(status: { analysedCount: number; analysisDeferredCount: number }): number {
+  return status.analysedCount + status.analysisDeferredCount;
+}
+
+/** AI analysis progress in percent, or null when not analysing. */
+export function analysisPercent(status: SynchronizeStatus): number | null {
+  if (!status.running || status.phase !== "analysing" || status.toAnalyseCount === 0) return null;
+  const step = status.analysisStep;
+  // the chunk in progress counts for the share of its passes already done
+  const inChunk = step && step.totalCount > 0 ? (step.totalCount * (step.index - 1 + step.processedCount / step.totalCount)) / step.count : 0;
+  return Math.min(100, (100 * (analysisDone(status) + inChunk)) / status.toAnalyseCount);
+}
+
 /** The short label of the header pill. */
 export function syncLabel(status: SynchronizeStatus, now = Date.now()): string {
   if (status.running) {
     switch (status.phase) {
       case "scanning":
         return `Scanning · ${fmt(status.checkedCount)} files`;
+      case "analysing": {
+        const eta = status.remainingSeconds != null ? ` · ≈ ${compactDuration(status.remainingSeconds)}` : "";
+        const step = status.analysisStep ? ` · ${status.analysisStep.name}` : "";
+        return `Analysing ${fmt(analysisDone(status))}/${fmt(status.toAnalyseCount)}${step}${eta}`;
+      }
       case "stopping":
         return "Stopping…";
       default: {
@@ -87,6 +106,11 @@ export function syncTooltip(status: SynchronizeStatus, now = Date.now()): string
     lines.push(`${fmt(status.checkedCount)} files checked${store}, ${fmt(status.toProcessCount)} new`);
     if (status.movedCount > 0) lines.push(`${fmt(status.movedCount)} moved file(s) relinked`);
     if (status.phase !== "scanning") lines.push(`${fmt(status.processedCount)} of ${fmt(status.toProcessCount)} new medias processed`);
+    if (status.phase === "analysing") {
+      lines.push(`${fmt(analysisDone(status))} of ${fmt(status.toAnalyseCount)} medias analysed by the AI models`);
+      const step = status.analysisStep;
+      if (step) lines.push(`Now : ${step.name} (${step.index}/${step.count}), ${fmt(step.processedCount)} of ${fmt(step.totalCount)}`);
+    }
     if (status.remainingSeconds != null) lines.push(`Remaining time ≈ ${compactDuration(status.remainingSeconds)}`);
     else if (status.phase === "scanning") lines.push("Remaining time known once the scan is done");
     for (const step of status.unavailableSteps ?? []) lines.push(`${step} skipped : its server looks down`);
@@ -95,6 +119,8 @@ export function syncTooltip(status: SynchronizeStatus, now = Date.now()): string
     const run = status.lastRun;
     lines.push(`Last ${run.addedThoseLastDays ? "quick" : "full"} sync ${run.outcome}, ${ago(run.finishedAt, now)} (took ${compactDuration((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)})`);
     lines.push(`${fmt(run.checkedCount)} files checked, ${fmt(run.processedCount)} of ${fmt(run.toProcessCount)} new medias processed`);
+    if (run.toAnalyseCount > 0) lines.push(`${fmt(run.analysedCount)} of ${fmt(run.toAnalyseCount)} medias analysed by the AI models`);
+    if (run.analysisDeferredCount > 0) lines.push(`${fmt(run.analysisDeferredCount)} left to analyse by the next sync`);
     if (run.movedCount > 0) lines.push(`${fmt(run.movedCount)} moved file(s) relinked`);
     if (run.failure) lines.push(`Failure : ${run.failure}`);
     if (run.problemCount > 0) lines.push(`${fmt(run.problemCount)} problem(s)`);

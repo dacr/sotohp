@@ -27,6 +27,9 @@ class Fltmia(val config: FltmiaConfig) {
 
   private val timeout = Duration.ofSeconds(config.timeoutSeconds.toLong.max(1))
 
+  /** Loads `model` into fltmia's memory ahead of a batch of photos (see [[LocalAiModels.ensureLoaded]]). Never fails. */
+  def warmUp(model: String): UIO[Boolean] = LocalAiModels.ensureLoaded(config.baseUrl, model, timeout)
+
   private lazy val httpClient: HttpClient =
     HttpClient
       .newBuilder()

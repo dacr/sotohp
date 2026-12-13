@@ -2105,20 +2105,24 @@ class MediaServiceLive private (
 
   /** Remote processors (served by an external AI server) get skipped for the rest of a sync run once
     * they were found unavailable that many times in a row, so a server that is down costs a few
-    * timeouts instead of one per photo. The photos synchronized meanwhile have no record for that
-    * step : the dedicated CLI (ComputeCaptions, ComputeFaceFeatures) fills them in later.
+    * timeouts instead of one per photo. The photos synchronized meanwhile stay pending analysis : the
+    * next synchronization tries them again.
     */
   private val remoteStepMaxConsecutiveUnavailable = 3
 
   /** Runs one remote processor step for the sync, never failing it. `reachedServer` tells from the
     * step's result whether the server really answered - only that resets the unavailability count,
     * since a step with nothing to do (e.g. no face in the photo) proves nothing about the server.
+    *
+    * @return
+    *   whether the step is done with this photo : false when its server was unavailable or skipped, to
+    *   try it again later, true otherwise - a failure of the photo itself is reported, not retried.
     */
   private def synchronizeRemoteStep[A](breaker: Ref[Map[String, Int]], name: String, original: Original)(
     step: IO[ServiceIssue, A]
-  )(reachedServer: A => Boolean): UIO[Unit] =
+  )(reachedServer: A => Boolean): UIO[Boolean] =
     breaker.get.flatMap { counts =>
-      if (counts.getOrElse(name, 0) >= remoteStepMaxConsecutiveUnavailable) ZIO.unit
+      if (counts.getOrElse(name, 0) >= remoteStepMaxConsecutiveUnavailable) ZIO.succeed(false)
       else
         step.foldZIO(
           {
@@ -2129,16 +2133,16 @@ class MediaServiceLive private (
                            (count, current.updated(name, count))
                          }
                 _     <- ZIO.logWarning("Remote step unavailable") @@ LogContext.kv("step" -> name, "consecutiveUnavailable" -> count, "error" -> err.getMessage)
-                _     <- ((ZIO.logError("Remote step skipped for the rest of this synchronization, its server looks down - use the dedicated CLI to fill the gaps later") @@ LogContext.kv("step" -> name)) *>
+                _     <- ((ZIO.logError("Remote step skipped for the rest of this synchronization, its server looks down - the next synchronization tries again") @@ LogContext.kv("step" -> name)) *>
                            synchronizeStatusUpdate(s => s.copy(unavailableSteps = (s.unavailableSteps :+ name).distinct)) *>
                            synchronizeProblem(s"$name skipped for the rest of this synchronization, its server looks down : ${err.getMessage}", None))
                            .when(count == remoteStepMaxConsecutiveUnavailable)
-              } yield ()
+              } yield false
             case err                          =>
               (ZIO.logWarning("Remote step failed") @@ LogContext.kv("step" -> name, "error" -> err.getMessage)) *>
-                synchronizeProblem(s"$name failed : ${err.getMessage}", Some(original.mediaPath.path.toString))
+                synchronizeProblem(s"$name failed : ${err.getMessage}", Some(original.mediaPath.path.toString)).as(true)
           },
-          result => breaker.update(_.updated(name, 0)).when(reachedServer(result)).unit
+          result => breaker.update(_.updated(name, 0)).when(reachedServer(result)).as(true)
         )
     }
 
@@ -2154,20 +2158,59 @@ class MediaServiceLive private (
       .catchAllDefect(defect => report(Option(defect.getMessage).getOrElse(defect.getClass.getSimpleName)))
   }
 
-  private def synchronizeProcessors(breaker: Ref[Map[String, Int]])(input: (media: Media, state: State)): UIO[(media: Media, state: State)] = {
+  /** The local processors, all a new media needs to be shown and published : no AI server involved. */
+  private def synchronizeLocalProcessors(input: (media: Media, state: State)): UIO[(media: Media, state: State)] = {
     val original   = input.media.original
     val originalId = original.id
     val logic      = for {
       _ <- synchronizeLocalStep("Normalization", original)(originalNormalized(originalId)) // first, the other processors work from the normalized rendition
       _ <- synchronizeLocalStep("Miniatures", original)(originalMiniatures(originalId))
-      _ <- synchronizeRemoteStep(breaker, "Faces detection", original)(originalFaces(originalId))(_.exists(_.status.successful))
-      _ <- synchronizeRemoteStep(breaker, "Face features", original)(originalFacesFeatures(originalId))(_.exists(_.features.nonEmpty))
-      _ <- synchronizeRemoteStep(breaker, "Media features", original)(originalMediaFeatures(originalId))(_.exists(_.features.isDefined))
-      _ <- synchronizeRemoteStep(breaker, "Caption", original)(originalCaption(originalId))(_.exists(_.status.successful)) // no-op unless the captioner is enabled
-      _ <- synchronizeRemoteStep(breaker, "Objects detection", original)(originalObjects(originalId))(_.exists(_.status.successful))
     } yield input
     logic @@ LogContext.media(input.media)
   }
+
+  /** One AI model run over a whole chunk of medias before the next model is used, so that the AI server
+    * loads each model once per chunk instead of switching models at every photo.
+    *
+    * @param warmUp
+    *   loads the pass's model on its server before the first photo, best effort
+    * @param run
+    *   the pass's steps for one photo, telling whether they are done with it (see [[synchronizeRemoteStep]])
+    */
+  private case class SynchronizeAnalysisPass(
+    name: String,
+    warmUp: UIO[Any],
+    run: (Ref[Map[String, Int]], Original) => UIO[Boolean]
+  )
+
+  /** In that order : the quick ones first, captions - by far the slowest - last. */
+  private lazy val synchronizeAnalysisPasses: List[SynchronizeAnalysisPass] = List(
+    SynchronizeAnalysisPass(
+      name = "Faces",
+      warmUp = processors.faces.flatMap(_.warmUp()).ignore *> processors.faceFeatures.flatMap(_.warmUp()).ignore,
+      run = (breaker, original) =>
+        for {
+          detected <- synchronizeRemoteStep(breaker, "Faces detection", original)(originalFaces(original.id))(_.exists(_.status.successful))
+          features <- synchronizeRemoteStep(breaker, "Face features", original)(originalFacesFeatures(original.id))(_.exists(_.features.nonEmpty))
+        } yield detected && features
+    ),
+    SynchronizeAnalysisPass(
+      name = "Objects",
+      warmUp = processors.objects.flatMap(_.warmUp()).ignore,
+      run = (breaker, original) => synchronizeRemoteStep(breaker, "Objects detection", original)(originalObjects(original.id))(_.exists(_.status.successful))
+    ),
+    SynchronizeAnalysisPass(
+      name = "Similarity",
+      warmUp = processors.mediaFeatures.flatMap(_.warmUp()).ignore,
+      run = (breaker, original) => synchronizeRemoteStep(breaker, "Media features", original)(originalMediaFeatures(original.id))(_.exists(_.features.isDefined))
+    ),
+    SynchronizeAnalysisPass(
+      name = "Captions",
+      warmUp = processors.caption.flatMap(_.warmUp()).ignore,
+      // no-op unless the captioner is enabled
+      run = (breaker, original) => synchronizeRemoteStep(breaker, "Caption", original)(originalCaption(original.id))(_.exists(_.status.successful))
+    )
+  )
 
   /** Location induction and place resolution enrich a media from its neighbours or from its
     * coordinates : when that fails the media is still published, without the enrichment.
@@ -2442,14 +2485,22 @@ class MediaServiceLive private (
     )
   }
 
-  private def synchronizeSearchEngine(inputs: Chunk[(media: Media, state: State)]): IO[ServiceIssue, Chunk[MediaBag]] = {
+  /** Publishes the medias to the search engine, then marks them synchronized, their AI analysis still
+    * pending or not.
+    */
+  private def synchronizeSearchEngine(inputs: Chunk[(media: Media, state: State)], analysisPending: OriginalId => Boolean): IO[ServiceIssue, Chunk[MediaBag]] = {
     val logic = for {
       now       <- Clock.currentDateTime.map(LastSynchronized.apply)
       bag       <- ZIO.foreach(inputs)(input => buildMediaBag(input.media, input.state))
       published <- search
                      .publish(bag)
                      .mapError(err => ServiceInternalIssue(s"Unable to publish media to search engine : $err"))
-      _         <- ZIO.foreach(inputs)(input => stateUpsert(input.media.original.id, input.state.copy(mediaLastSynchronized = Some(now))))
+      _         <- ZIO.foreach(inputs)(input =>
+                     stateUpsert(
+                       input.media.original.id,
+                       input.state.copy(mediaLastSynchronized = Some(now), mediaAnalysisPending = analysisPending(input.media.original.id))
+                     )
+                   )
     } yield bag // TODO no transaction take care
     logic
   }
@@ -2560,24 +2611,22 @@ class MediaServiceLive private (
     )
   }
 
-  /** Runs the processors on the medias found never synchronized, then publishes them to the search
-    * engine by groups, which also marks them synchronized. A stop request lets the media in progress
-    * finish and the group being built get published, a later run takes care of the others.
-    */
-  /** Loads the models of the remote processors (face features, captions) on their server before the
-    * first photo, rather than letting it pay the cold start. Best effort : never fails the sync.
-    */
-  private def synchronizeWarmUp: UIO[Unit] =
-    processors.faceFeatures.flatMap(_.warmUp()).ignore *>
-      processors.caption.flatMap(_.warmUp()).ignore
+  private def synchronizeLoad(originalId: OriginalId): IO[ServiceIssue, Option[(media: Media, state: State)]] =
+    for {
+      mayBeTuple <- mediaGet(originalId)
+      mayBeState <- stateGet(originalId)
+    } yield mayBeTuple.zip(mayBeState).map((tuple, state) => (media = tuple.media, state = state))
 
+  private def synchronizeCurrentMedia(media: Media): UIO[Unit] =
+    synchronizeStatusUpdate(_.copy(currentMedia = Some(SynchronizeCurrentMedia(buildMediaAccessKey(media), media.original.mediaPath.path.toString))))
+
+  /** Makes the medias found never synchronized available quickly : the local processors only
+    * (normalization, miniatures, location and place deduction), then publication to the search engine
+    * by groups, which marks them synchronized with their AI analysis pending. A stop request lets the
+    * media in progress finish and the group being built get published, a later run takes care of the
+    * others.
+    */
   private def synchronizeProcess(toProcess: Chunk[OriginalId], stop: Promise[Nothing, Unit]): IO[ServiceIssue, Unit] = {
-    def load(originalId: OriginalId): IO[ServiceIssue, Option[(media: Media, state: State)]] =
-      for {
-        mayBeTuple <- mediaGet(originalId)
-        mayBeState <- stateGet(originalId)
-      } yield mayBeTuple.zip(mayBeState).map((tuple, state) => (media = tuple.media, state = state))
-
     def processed(input: (media: Media, state: State)): UIO[Unit] =
       for {
         nowMillis <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -2586,8 +2635,6 @@ class MediaServiceLive private (
       } yield ()
 
     for {
-      breaker   <- Ref.make(Map.empty[String, Int]) // per run : a new sync tries the remote servers again
-      _         <- synchronizeWarmUp.when(toProcess.nonEmpty) // before the clock starts, not to skew the ETA
       now       <- Clock.currentDateTime
       nowMillis <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
       _         <- synchronizeCompletionsRef.set(Chunk.single(nowMillis))
@@ -2596,15 +2643,12 @@ class MediaServiceLive private (
                      .fromChunk(toProcess)
                      .rechunk(1)
                      .haltWhen(stop)
-                     .mapZIO(originalId => ZIO.blocking(load(originalId)))
+                     .mapZIO(originalId => ZIO.blocking(synchronizeLoad(originalId)))
                      .collectSome
-                     .tap(input =>
-                       (ZIO.logInfo("Synchronizing media") @@ LogContext.media(input.media)) *>
-                         synchronizeStatusUpdate(_.copy(currentMedia = Some(SynchronizeCurrentMedia(buildMediaAccessKey(input.media), input.media.original.mediaPath.path.toString))))
-                     )
+                     .tap(input => (ZIO.logInfo("Synchronizing media") @@ LogContext.media(input.media)) *> synchronizeCurrentMedia(input.media))
                      .mapZIO(input =>
                        ZIO.blocking(
-                         synchronizeProcessors(breaker)(input)
+                         synchronizeLocalProcessors(input)
                            .flatMap(synchronizeEnrichment("Location induction")(locationInduction))
                            .flatMap(synchronizeEnrichment("Place resolution")(placeResolution))
                            .tap(processed)
@@ -2613,12 +2657,93 @@ class MediaServiceLive private (
                      )
                      .grouped(synchronizePublishGroupSize)
                      .mapZIO(group =>
-                       ZIO.blocking(synchronizeSearchEngine(group).uninterruptible) *>
+                       ZIO.blocking(synchronizeSearchEngine(group, _ => true).uninterruptible) *>
                          synchronizeStatusUpdate(s => s.copy(indexedCount = s.indexedCount + group.size))
                      )
                      .runDrain
     } yield ()
   }
+
+  /** The AI analysis goes through the medias pending by chunks of that size : each AI model runs over a
+    * whole chunk before the next one, so it is loaded once per chunk, and the results of a chunk are
+    * published to the search engine as soon as it is done.
+    */
+  private val synchronizeAnalysisChunkSize = 200
+
+  /** The medias published with their AI analysis still to do, by this run or by an earlier one that was
+    * stopped or found an AI server down.
+    */
+  private def synchronizeAnalysisPending: IO[ServiceIssue, Chunk[OriginalId]] =
+    collections.states
+      .stream()
+      .filter(_.mediaAnalysisPending)
+      .map(_.originalId)
+      .runCollect
+      .mapError(err => ServiceDatabaseIssue(s"Couldn't collect the states pending analysis : $err"))
+
+  /** Runs every analysis pass over the chunk, one model after the other, then publishes the chunk again
+    * to the search engine. The medias some step couldn't be done for (stop requested, AI server down)
+    * stay pending, for the next synchronization.
+    */
+  private def synchronizeAnalyseChunk(chunk: Chunk[OriginalId], breaker: Ref[Map[String, Int]], stop: Promise[Nothing, Unit]): IO[ServiceIssue, Unit] = {
+    val passes = synchronizeAnalysisPasses
+
+    def runPass(inputs: Chunk[(media: Media, state: State)], done: Ref[Map[OriginalId, Int]])(pass: SynchronizeAnalysisPass, index: Int): UIO[Unit] =
+      for {
+        _ <- synchronizeStatusUpdate(_.copy(analysisStep = Some(SynchronizeAnalysisStep(pass.name, index + 1, passes.size, 0, inputs.size))))
+        _ <- (ZIO.logInfo("Analysis pass") @@ LogContext.kv("pass" -> pass.name, "medias" -> inputs.size)) *> pass.warmUp
+        _ <- ZStream
+               .fromChunk(inputs)
+               .rechunk(1)
+               .haltWhen(stop)
+               .mapZIO(input =>
+                 synchronizeCurrentMedia(input.media) *>
+                   ZIO.blocking(pass.run(breaker, input.media.original) @@ LogContext.media(input.media)).uninterruptible.flatMap { completed =>
+                     done.update(counts => counts.updated(input.media.original.id, counts.getOrElse(input.media.original.id, 0) + 1)).when(completed) *>
+                       synchronizeStatusUpdate(s => s.copy(analysisStep = s.analysisStep.map(step => step.copy(processedCount = step.processedCount + 1))))
+                   }
+               )
+               .runDrain
+      } yield ()
+
+    for {
+      inputs    <- ZIO.blocking(ZIO.foreach(chunk)(synchronizeLoad)).map(_.flatten)
+      done      <- Ref.make(Map.empty[OriginalId, Int]) // passes done, by media
+      _         <- ZIO.foreachDiscard(passes.zipWithIndex)((pass, index) => runPass(inputs, done)(pass, index).unlessZIO(stop.isDone))
+      counts    <- done.get
+      completed  = (originalId: OriginalId) => counts.getOrElse(originalId, 0) == passes.size
+      refreshed <- ZIO.blocking(ZIO.foreach(inputs)(input => synchronizeLoad(input.media.original.id))).map(_.flatten) // edited meanwhile, perhaps
+      _         <- ZIO.blocking(synchronizeSearchEngine(refreshed, originalId => !completed(originalId)).uninterruptible)
+      analysed   = refreshed.count(input => completed(input.media.original.id))
+      nowMillis <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
+      _         <- synchronizeCompletionsRef.update(completions => completions.take(1) :+ nowMillis)
+      _         <- synchronizeStatusUpdate(s =>
+                     s.copy(
+                       analysedCount = s.analysedCount + analysed,
+                       analysisDeferredCount = s.analysisDeferredCount + (chunk.size - analysed)
+                     )
+                   )
+    } yield ()
+  }
+
+  /** Runs the AI models on every media pending analysis, the ones just published and the ones left
+    * pending by earlier runs. The medias are already searchable : their analysis only adds faces,
+    * objects, visual similarity and captions to them.
+    */
+  private def synchronizeAnalyse(stop: Promise[Nothing, Unit]): IO[ServiceIssue, Unit] =
+    for {
+      pending   <- ZIO.blocking(synchronizeAnalysisPending)
+      _         <- ZIO.logInfo("Synchronization analysis") @@ LogContext.kv("toAnalyse" -> pending.size)
+      breaker   <- Ref.make(Map.empty[String, Int]) // per run : a new sync tries the remote servers again
+      now       <- Clock.currentDateTime
+      nowMillis <- Clock.currentTime(java.util.concurrent.TimeUnit.MILLISECONDS)
+      _         <- synchronizeCompletionsRef.set(Chunk.single(nowMillis))
+      _         <- synchronizeStatusUpdate(
+                     _.copy(phase = SynchronizePhase.Analysing, analysisStartedAt = Some(now), toAnalyseCount = pending.size, currentStore = None, currentMedia = None)
+                   )
+      _         <- ZIO.foreachDiscard(pending.grouped(synchronizeAnalysisChunkSize).toList)(chunk => synchronizeAnalyseChunk(chunk, breaker, stop).unlessZIO(stop.isDone))
+      _         <- synchronizeStatusUpdate(_.copy(analysisStep = None, currentMedia = None))
+    } yield ()
 
   private def synchronizeRun(addedThoseLastDays: Option[Int], stop: Promise[Nothing, Unit]): IO[ServiceIssue, Unit] = {
     val searchFilter = new SearchFilter {
@@ -2632,8 +2757,8 @@ class MediaServiceLive private (
       _             <- synchronizeStatusUpdate(_.copy(storeCount = stores.size))
       toProcess     <- synchronizeScan(stores, serviceConfig.fileSystemSearch.toCoreConfig, searchFilter, stop)
       _             <- ZIO.logInfo("Synchronization scan done") @@ LogContext.kv("toProcess" -> toProcess.size)
-      stopped       <- stop.isDone
-      _             <- synchronizeProcess(toProcess, stop).unless(stopped)
+      _             <- synchronizeProcess(toProcess, stop).unlessZIO(stop.isDone)
+      _             <- synchronizeAnalyse(stop).unlessZIO(stop.isDone)
     } yield ()
   }
 
@@ -2653,10 +2778,15 @@ class MediaServiceLive private (
                    movedCount = status.movedCount,
                    toProcessCount = status.toProcessCount,
                    processedCount = status.processedCount,
+                   toAnalyseCount = status.toAnalyseCount,
+                   analysedCount = status.analysedCount,
+                   analysisDeferredCount = status.analysisDeferredCount,
                    problemCount = status.problemCount,
                    failure = failure
                  )
-      _       <- synchronizeStatusUpdate(_.copy(running = false, phase = SynchronizePhase.Idle, currentStore = None, currentMedia = None, lastRun = Some(run)))
+      _       <- synchronizeStatusUpdate(
+                   _.copy(running = false, phase = SynchronizePhase.Idle, currentStore = None, currentMedia = None, analysisStep = None, lastRun = Some(run))
+                 )
       _       <- failure match {
                    case Some(message) => ZIO.logError("Synchronization failed") @@ LogContext.kv("error" -> message)
                    case None          => ZIO.logInfo("Synchronization finished") @@ LogContext.kv("outcome" -> outcome, "processed" -> status.processedCount)

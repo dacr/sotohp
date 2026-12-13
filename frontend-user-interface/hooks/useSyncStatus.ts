@@ -19,6 +19,7 @@ export function useSyncStatus() {
   const { api } = useAuth();
   const queryClient = useQueryClient();
   const wasRunning = useRef(false);
+  const wasAnalysing = useRef(false);
 
   const query = useQuery({
     queryKey: ["syncStatus"],
@@ -36,6 +37,15 @@ export function useSyncStatus() {
     }
     wasRunning.current = running;
   }, [query.data?.running, queryClient]);
+
+  useEffect(() => {
+    const analysing = query.data?.phase === "analysing";
+    if (analysing && !wasAnalysing.current) {
+      // The new medias were just published, before their (long) AI analysis : show them now.
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+    }
+    wasAnalysing.current = analysing;
+  }, [query.data?.phase, queryClient]);
 
   const startMutation = useMutation({
     mutationFn: (days: number | undefined) => api.synchronizeStart(days),

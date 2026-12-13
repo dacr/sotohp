@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useSyncStatus } from "../../hooks/useSyncStatus";
 import { useTicker } from "../../hooks/useTicker";
 import type { SynchronizeRun, SynchronizeStatus } from "../../lib/api-client";
-import { ago, compactDuration, processingPercent, secondsSince, syncKind, syncTone } from "../../lib/sync-status";
+import { ago, analysisDone, analysisPercent, compactDuration, processingPercent, secondsSince, syncKind, syncTone } from "../../lib/sync-status";
 import { showWarning } from "../../lib/toast";
 import { OwnersSettings } from "../../components/OwnersSettings";
 import { PinCodeSettings } from "../../components/PinCodeSettings";
@@ -33,14 +33,31 @@ function Step({ state, title, children }: { state: StepState; title: string; chi
   );
 }
 
+function CurrentMedia({ status }: { status: SynchronizeStatus }) {
+  if (!status.currentMedia) return null;
+  return (
+    <div className="muted-sm sync-current">
+      Now : <span className="sync-path">{status.currentMedia.path}</span> ·{" "}
+      <Link href={`/?media=${encodeURIComponent(status.currentMedia.accessKey)}`}>show it</Link>
+    </div>
+  );
+}
+
 function RunningPanel({ status, now, onStop, stopping }: { status: SynchronizeStatus; now: number; onStop: () => void; stopping: boolean }) {
-  const scanning = status.phase === "scanning";
+  // the phase being run, a stop request included
+  const stage = status.analysisStartedAt ? "analysing" : status.processingStartedAt ? "processing" : "scanning";
+  const scanning = stage === "scanning";
+  const processing = stage === "processing";
+  const analysing = stage === "analysing";
   const elapsed = secondsSince(status.startedAt, now);
   const processingElapsed = secondsSince(status.processingStartedAt, now);
   const percent = processingPercent(status);
+  const aiPercent = analysisPercent(status);
   const scanRate = scanning ? perMinute(status.checkedCount, elapsed) : null;
-  const processRate = !scanning ? perMinute(status.processedCount, processingElapsed) : null;
+  const processRate = processing ? perMinute(status.processedCount, processingElapsed) : null;
   const store = status.currentStore ? ` · store ${status.storeIndex}/${status.storeCount} : ${status.currentStore}` : "";
+  const remaining = <span className="sync-stat-value">{status.remainingSeconds != null ? `≈ ${compactDuration(status.remainingSeconds)}` : "–"}</span>;
+  const step = status.analysisStep;
 
   return (
     <>
@@ -66,9 +83,13 @@ function RunningPanel({ status, now, onStop, stopping }: { status: SynchronizeSt
             {scanRate !== null && <> · {fmt(scanRate)} files/min</>}
           </div>
         </Step>
-        <Step state={scanning ? "pending" : "active"} title="Process the new medias">
+        <Step state={scanning ? "pending" : processing ? "active" : "done"} title="Make the new medias searchable">
           {scanning ? (
-            <div className="muted-sm">Starts once the scan is done — its remaining time is then estimated</div>
+            <div className="muted-sm">Starts once the scan is done : miniatures, places, search index — no AI model, so it is quick</div>
+          ) : analysing ? (
+            <div className="muted-sm">
+              {fmt(status.processedCount)} of {fmt(status.toProcessCount)} new medias processed · {fmt(status.indexedCount)} searchable
+            </div>
           ) : (
             <>
               <div className="sync-progress">
@@ -82,7 +103,7 @@ function RunningPanel({ status, now, onStop, stopping }: { status: SynchronizeSt
                   <span className="muted-sm">processed{percent !== null ? ` · ${percent.toFixed(percent < 10 ? 1 : 0)}%` : ""}</span>
                 </div>
                 <div className="sync-stat">
-                  <span className="sync-stat-value">{status.remainingSeconds != null ? `≈ ${compactDuration(status.remainingSeconds)}` : "–"}</span>
+                  {remaining}
                   <span className="muted-sm">remaining</span>
                 </div>
                 {processRate !== null && (
@@ -96,12 +117,47 @@ function RunningPanel({ status, now, onStop, stopping }: { status: SynchronizeSt
                   <span className="muted-sm">searchable</span>
                 </div>
               </div>
-              {status.currentMedia && (
-                <div className="muted-sm sync-current">
-                  Now : <span className="sync-path">{status.currentMedia.path}</span> ·{" "}
-                  <Link href={`/?media=${encodeURIComponent(status.currentMedia.accessKey)}`}>show it</Link>
+              <CurrentMedia status={status} />
+            </>
+          )}
+        </Step>
+        <Step state={analysing ? "active" : "pending"} title="Analyse with the AI models">
+          {!analysing ? (
+            <div className="muted-sm">Then faces, objects, visual similarity and captions, one AI model at a time, by chunks of medias — including the ones earlier runs left pending</div>
+          ) : (
+            <>
+              <div className="sync-progress">
+                <div style={{ width: `${aiPercent ?? 0}%` }} />
+              </div>
+              <div className="sync-stats-grid">
+                <div className="sync-stat">
+                  <span className="sync-stat-value">
+                    {fmt(analysisDone(status))} / {fmt(status.toAnalyseCount)}
+                  </span>
+                  <span className="muted-sm">analysed{aiPercent !== null ? ` · ${aiPercent.toFixed(aiPercent < 10 ? 1 : 0)}%` : ""}</span>
                 </div>
-              )}
+                <div className="sync-stat">
+                  {remaining}
+                  <span className="muted-sm">remaining</span>
+                </div>
+                {step && (
+                  <div className="sync-stat">
+                    <span className="sync-stat-value">
+                      {step.name} {fmt(step.processedCount)} / {fmt(step.totalCount)}
+                    </span>
+                    <span className="muted-sm">
+                      model {step.index} of {step.count} on this chunk
+                    </span>
+                  </div>
+                )}
+                {status.analysisDeferredCount > 0 && (
+                  <div className="sync-stat">
+                    <span className="sync-stat-value">{fmt(status.analysisDeferredCount)}</span>
+                    <span className="muted-sm">left for the next sync</span>
+                  </div>
+                )}
+              </div>
+              <CurrentMedia status={status} />
             </>
           )}
         </Step>
@@ -125,6 +181,8 @@ function LastRun({ run, now }: { run: SynchronizeRun; now: number }) {
       </div>
       <div className="muted-sm">
         {fmt(run.checkedCount)} files checked · {fmt(run.processedCount)} of {fmt(run.toProcessCount)} new medias processed
+        {run.toAnalyseCount > 0 && <> · {fmt(run.analysedCount)} of {fmt(run.toAnalyseCount)} analysed by the AI models</>}
+        {run.analysisDeferredCount > 0 && <> · {fmt(run.analysisDeferredCount)} left to analyse by the next sync</>}
         {run.movedCount > 0 && <> · {fmt(run.movedCount)} moved files relinked</>}
         {run.problemCount > 0 && <> · {fmt(run.problemCount)} problem(s)</>}
       </div>
@@ -197,7 +255,7 @@ export default function SettingsPage() {
       <div className="settings-card">
         <h3>Synchronization</h3>
         <p className="muted">
-          Keep your libraries up to date : new files found in the stores are added, then processed (miniatures, faces, AI captions, places…) and made searchable. A quick sync only looks at the files
+          Keep your libraries up to date : new files found in the stores are added and made searchable right away (miniatures, places…), then analysed by the AI models (faces, objects, similarity, captions). A quick sync only looks at the files
           modified recently, a full sync at all of them.
         </p>
         <div className="settings-controls">

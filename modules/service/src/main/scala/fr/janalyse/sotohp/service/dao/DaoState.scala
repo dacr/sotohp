@@ -11,5 +11,6 @@ case class DaoState(
   originalHash: Option[OriginalHash],
   originalAddedOn: AddedOn,
   originalLastChecked: LastChecked,
-  mediaLastSynchronized: Option[LastSynchronized]
+  mediaLastSynchronized: Option[LastSynchronized],
+  mediaAnalysisPending: Boolean = false // missing in the records written before it
 ) derives LMDBCodecJson, LMDBSchema

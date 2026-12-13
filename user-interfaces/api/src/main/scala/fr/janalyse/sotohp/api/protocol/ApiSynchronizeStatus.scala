@@ -32,6 +32,19 @@ object ApiSynchronizeCurrentMedia {
   given Schema[ApiSynchronizeCurrentMedia]         = Schema.derived[ApiSynchronizeCurrentMedia].name(Schema.SName("SynchronizeCurrentMedia"))
 }
 
+case class ApiSynchronizeAnalysisStep(
+  name: String,
+  index: Int,
+  count: Int,
+  processedCount: Long,
+  totalCount: Long
+)
+
+object ApiSynchronizeAnalysisStep {
+  given JsonValueCodec[ApiSynchronizeAnalysisStep] = JsonCodecMaker.make
+  given Schema[ApiSynchronizeAnalysisStep]         = Schema.derived[ApiSynchronizeAnalysisStep].name(Schema.SName("SynchronizeAnalysisStep"))
+}
+
 case class ApiSynchronizeRun(
   addedThoseLastDays: Option[Int],
   startedAt: OffsetDateTime,
@@ -41,6 +54,9 @@ case class ApiSynchronizeRun(
   movedCount: Long,
   toProcessCount: Long,
   processedCount: Long,
+  toAnalyseCount: Long,
+  analysedCount: Long,
+  analysisDeferredCount: Long,
   problemCount: Long,
   failure: Option[String]
 )
@@ -52,7 +68,7 @@ object ApiSynchronizeRun {
 
 case class ApiSynchronizeStatus(
   running: Boolean,
-  phase: String, // "idle" | "scanning" | "processing" | "stopping"
+  phase: String, // "idle" | "scanning" | "processing" | "analysing" | "stopping"
   addedThoseLastDays: Option[Int],
   startedAt: Option[OffsetDateTime],
   lastUpdated: Option[OffsetDateTime],
@@ -66,6 +82,11 @@ case class ApiSynchronizeStatus(
   processedCount: Long,
   indexedCount: Long,
   processingStartedAt: Option[OffsetDateTime],
+  toAnalyseCount: Long,
+  analysedCount: Long,
+  analysisDeferredCount: Long,
+  analysisStartedAt: Option[OffsetDateTime],
+  analysisStep: Option[ApiSynchronizeAnalysisStep],
   remainingSeconds: Option[Long],
   currentMedia: Option[ApiSynchronizeCurrentMedia],
   unavailableSteps: List[String],

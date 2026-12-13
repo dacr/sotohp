@@ -7388,6 +7388,38 @@
           }
         }
       },
+      "SynchronizeAnalysisStep" : {
+        "title" : "SynchronizeAnalysisStep",
+        "type" : "object",
+        "required" : [
+          "name",
+          "index",
+          "count",
+          "processedCount",
+          "totalCount"
+        ],
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "index" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "processedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
       "SynchronizeCurrentMedia" : {
         "title" : "SynchronizeCurrentMedia",
         "type" : "object",
@@ -7435,6 +7467,9 @@
           "movedCount",
           "toProcessCount",
           "processedCount",
+          "toAnalyseCount",
+          "analysedCount",
+          "analysisDeferredCount",
           "problemCount"
         ],
         "properties" : {
@@ -7469,6 +7504,18 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "toAnalyseCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "analysedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "analysisDeferredCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
           "problemCount" : {
             "type" : "integer",
             "format" : "int64"
@@ -7492,6 +7539,9 @@
           "toProcessCount",
           "processedCount",
           "indexedCount",
+          "toAnalyseCount",
+          "analysedCount",
+          "analysisDeferredCount",
           "problemCount"
         ],
         "properties" : {
@@ -7551,6 +7601,25 @@
           "processingStartedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "toAnalyseCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "analysedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "analysisDeferredCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "analysisStartedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "analysisStep" : {
+            "$ref" : "#/components/schemas/SynchronizeAnalysisStep"
           },
           "remainingSeconds" : {
             "type" : "integer",
