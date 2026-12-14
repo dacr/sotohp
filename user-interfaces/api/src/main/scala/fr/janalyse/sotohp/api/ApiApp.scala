@@ -1044,7 +1044,8 @@ object ApiApp extends ZIOAppDefault {
           longitude = mediaLocation.longitude,
           shootDateTime = mediaLocation.shootDateTime,
           starred = mediaLocation.starred,
-          bagId = mediaLocation.bagId
+          bagId = mediaLocation.bagId,
+          displayRotation = mediaLocation.displayRotation
         )
       }
       .mapError(err => ApiInternalError("Couldn't list media locations"))

@@ -6855,6 +6855,10 @@
           "bagId" : {
             "type" : "string",
             "format" : "uuid"
+          },
+          "displayRotation" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },

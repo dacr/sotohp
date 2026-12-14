@@ -17,6 +17,10 @@ const MARKER_BATCH_SIZE = 200;
 const MARKER_BATCH_INTERVAL_MS = 250;
 const POPUP_IMAGE_WIDTH = 200;
 const FOCUS_ZOOM = 16;
+// Each place shows its photo's miniature in a round pin. Only the markers left alone by the cluster
+// are in the DOM, so only the miniatures of the places in view are fetched (and cached by the browser).
+const PHOTO_PIN_SIZE = 46;
+const CLUSTER_RADIUS = 50;
 
 type Focus = { key: string; lat: number | null; lon: number | null };
 
@@ -89,8 +93,19 @@ function MapPageContent() {
   function addMarker(L: typeof Leaflet, m: MediaLocation): Leaflet.Marker | null {
     if (addedKeysRef.current.has(m.accessKey)) return null;
     addedKeysRef.current.add(m.accessKey);
-    const marker = L.marker([m.latitude, m.longitude]);
     const date = m.shootDateTime || "";
+    // The miniature is baked with the original's EXIF orientation only: a photo turned by hand
+    // carries what is left to turn (a square img with object-fit:cover still fills the round pin).
+    const turn = m.displayRotation ? ` style="transform:rotate(${m.displayRotation}deg)"` : "";
+    const marker = L.marker([m.latitude, m.longitude], {
+      icon: L.divIcon({
+        className: m.starred ? "photo-pin photo-pin-starred" : "photo-pin",
+        html: `<img src="${api.mediaMiniatureUrl(m.accessKey)}" alt="" loading="lazy" decoding="async"${turn}>`,
+        iconSize: [PHOTO_PIN_SIZE, PHOTO_PIN_SIZE],
+        popupAnchor: [0, -PHOTO_PIN_SIZE / 2],
+      }),
+      title: date ? new Date(date).toLocaleString() : "",
+    });
     const starred = m.starred ? "⭐" : "☆";
     marker.bindPopup(`
       <div style="min-width:200px">
@@ -221,7 +236,9 @@ function MapPageContent() {
         saveMapView({ lat: c.lat, lon: c.lng, zoom: map.getZoom() });
       });
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(map);
-      const cluster = (L as unknown as { markerClusterGroup: () => Leaflet.MarkerClusterGroup }).markerClusterGroup();
+      const cluster = (
+        L as unknown as { markerClusterGroup: (o: Leaflet.MarkerClusterGroupOptions) => Leaflet.MarkerClusterGroup }
+      ).markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: CLUSTER_RADIUS });
       map.addLayer(cluster);
       mapRef.current = map;
       clusterRef.current = cluster;

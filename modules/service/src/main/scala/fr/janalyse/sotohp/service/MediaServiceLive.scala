@@ -131,20 +131,37 @@ class MediaServiceLive private (
                     .mapZIO { case (_, originalId) =>
                       collections.medias
                         .fetch(originalId)
-                        .map(_.flatMap(daoMedia =>
-                          // location must be defined for entries in this index;
-                          // flatMap collapses the safety check with no extra cost
-                          daoMedia.location.map(loc =>
-                            MediaLocation(
-                              accessKey = MediaAccessKey(daoMedia.timestamp.toInstant, originalId),
-                              latitude = loc.latitude,
-                              longitude = loc.longitude,
-                              shootDateTime = daoMedia.shootDateTime,
-                              starred = daoMedia.starred,
-                              bagId = daoMedia.bagId
+                        .flatMap {
+                          // location must be defined for entries in this index
+                          case Some(daoMedia) if daoMedia.location.isDefined =>
+                            // The original is read only for the few medias turned by hand: the map
+                            // shows their miniatures, baked with the original's orientation only.
+                            val displayRotation = daoMedia.orientation match {
+                              case None              => ZIO.none
+                              case Some(orientation) =>
+                                collections.originals
+                                  .fetch(originalId)
+                                  .map { daoOriginal =>
+                                    val baked = daoOriginal.flatMap(_.orientation).map(_.rotationDegrees).getOrElse(0)
+                                    val delta = ((orientation.rotationDegrees - baked) % 360 + 360) % 360
+                                    Option(delta).filter(_ != 0)
+                                  }
+                            }
+                            displayRotation.map(rotation =>
+                              daoMedia.location.map(loc =>
+                                MediaLocation(
+                                  accessKey = MediaAccessKey(daoMedia.timestamp.toInstant, originalId),
+                                  latitude = loc.latitude,
+                                  longitude = loc.longitude,
+                                  shootDateTime = daoMedia.shootDateTime,
+                                  starred = daoMedia.starred,
+                                  bagId = daoMedia.bagId,
+                                  displayRotation = rotation
+                                )
+                              )
                             )
-                          )
-                        ))
+                          case _                                              => ZIO.none
+                        }
                     }
                     .collect { case Some(loc) => loc }
                     .mapError(err => ServiceStreamInternalIssue(s"Couldn't collect media locations : $err"))

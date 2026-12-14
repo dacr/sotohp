@@ -12,7 +12,8 @@ case class ApiMediaLocation(
   longitude: LongitudeDecimalDegrees,
   shootDateTime: Option[ShootDateTime],
   starred: Starred,
-  bagId: Option[BagId]
+  bagId: Option[BagId],
+  displayRotation: Option[Int]
 )
 
 object ApiMediaLocation {

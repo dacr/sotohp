@@ -23,7 +23,10 @@ case class MediaLocation(
   longitude: LongitudeDecimalDegrees,
   shootDateTime: Option[ShootDateTime],
   starred: Starred,
-  bagId: Option[BagId]
+  bagId: Option[BagId],
+  // Degrees still to turn on top of the miniature/normalized renditions (baked with the original's
+  // EXIF orientation only), defined only when the user turned the photo by hand.
+  displayRotation: Option[Int] = None
 )
 
 // One entry of the mosaic seek table: the media sitting at absolute offset `offset` when medias
