@@ -96,6 +96,12 @@ object OriginalBuilder {
     OffsetDateTime.parse(s"$spec $timeZoneOffsetSpec", exifDateTimeFormat)
   }
 
+  /** EXIF SubSecTimeOriginal : the digits of the fraction of the second ("93" is .93s, "5" .5s, "090" .09s),
+    * kept to the millisecond.
+    */
+  def parseExifSubSecondMillis(spec: String): Option[Int] =
+    Option(spec.trim).filter(s => s.nonEmpty && s.forall(_.isDigit)).map(digits => (digits + "00").take(3).toInt)
+
   def extractShootDateTime(mediaPath: OriginalPath)(metadata: DrewMetadata): Option[ShootDateTime] = {
     val result = Try {
       for {
@@ -110,7 +116,11 @@ object OriginalBuilder {
                                .filterNot(_.endsWith("+01:0")) // TODO enhance oftenly seen bad timestamps timezone suc as : +01:0
                                .getOrElse("+00:00")
         shootDateTime      = parseExifDateTimeFormat(shootDateTimeRaw, shootZoneOffsetRaw)
-      } yield shootDateTime.toInstant.atOffset(ZoneOffset.UTC)
+        subSecondMillis    = exifSubIFD
+                               .flatMap(dir => Option(dir.getString(ExifDirectoryBase.TAG_SUBSECOND_TIME_ORIGINAL)))
+                               .flatMap(parseExifSubSecondMillis)
+                               .getOrElse(0)
+      } yield shootDateTime.plusNanos(subSecondMillis * 1_000_000L).toInstant.atOffset(ZoneOffset.UTC)
     }
     result match {
       case Success(found) =>

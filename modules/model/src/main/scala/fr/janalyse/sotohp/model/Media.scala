@@ -1,6 +1,7 @@
 package fr.janalyse.sotohp.model
 
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 
 case class Media(
   original: Original,
@@ -31,11 +32,30 @@ case class Media(
 }
 
 object Media {
+
+  /** The media timestamp orders the medias : the shooting date to the millisecond, then, under the millisecond,
+    * the file name's order, so photos of the same instant (a burst, a camera with no sub-seconds) follow their
+    * file names.
+    */
   def computeTimestamp(mediaShootDateTime: Option[ShootDateTime], bag: Option[Bag], original: Original): OffsetDateTime = {
     mediaShootDateTime
       .orElse(original.cameraShootDateTime)
       .orElse(bag.flatMap(_.timestamp))
       .map(_.offsetDateTime)
       .getOrElse(original.fileLastModified.offsetDateTime)
+      .truncatedTo(ChronoUnit.MILLIS)
+      .plusNanos(fileNameOrder(original.mediaPath.fileName))
+  }
+
+  private val copyMarker = """\s*\(\d+\)$""".r
+  private val lastNumber = """(\d+)\D*$""".r
+
+  /** The file counter of a photo file name (IMG_0042.JPG, 3U2A3404.JPG, DSC_0007(1).JPG...) : its last number, a
+    * trailing copy marker "(n)" aside, kept under a million (the nanoseconds of a millisecond), 0 when there is none.
+    */
+  def fileNameOrder(fileName: String): Int = {
+    val dot  = fileName.lastIndexOf('.')
+    val stem = copyMarker.replaceFirstIn(if (dot > 0) fileName.take(dot) else fileName, "")
+    lastNumber.findFirstMatchIn(stem).map(_.group(1).takeRight(6).toInt).getOrElse(0)
   }
 }

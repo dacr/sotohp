@@ -76,7 +76,7 @@ object SaoMedia {
     )
     SaoMedia(
       id = media.original.id.asString,
-      timestamp = media.timestamp,
+      timestamp = media.timestamp.truncatedTo(java.time.temporal.ChronoUnit.MILLIS), // the file name order under the millisecond is not searched
       originalId = media.original.id.asString,
       // ----------------- ORIGINAL FILE INFO -----------------
       fileSize = media.original.fileSize.value,

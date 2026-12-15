@@ -172,6 +172,10 @@ The Viewer shows one media at a time with a large image area and an info sidebar
 
 - **As a user, I can browse my whole library as an infinite-scrolling grid**,
   newest first, with photos streamed in as I scroll up (newer) or down (older).
+- **As a user, I see the photos of a burst in their shooting order**: photos are
+  ordered by their shooting time to the millisecond (EXIF sub-seconds), then,
+  for the same instant (cameras with no sub-seconds), by their file name's
+  counter (IMG_0041 before IMG_0042). Everywhere: mosaic, viewer, slideshow.
 - **As a user, I can change the thumbnail size** (Small / Medium / Large); my
   choice is remembered.
 - **As a user, I can jump to any point in time** using the vertical timeline on
@@ -346,6 +350,9 @@ Stores are the on-disk photo source directories that feed the library.
   - **Full sync:** scan all stores. The Synchronize button label reflects the
     chosen mode (quick / full).
   - My quick-scan toggle and day count are remembered.
+  - A file scanned again gets its shooting date as read now, and its photo
+    takes its place in the timeline (e.g. a full sync applies the sub-seconds
+    and file name order to the photos synchronized before them).
 - **As a user, I can reorganize my directories:** a file moved or renamed
   inside its store is recognized by its content (SHA-256) when its previous
   path no longer exists. It keeps its media and everything attached to it

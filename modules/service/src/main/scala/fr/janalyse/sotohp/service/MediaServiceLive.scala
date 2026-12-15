@@ -87,10 +87,15 @@ class MediaServiceLive private (
 
   private def buildMediaAccessKey(media: Media): MediaAccessKey = MediaAccessKey(media.timestamp, media.original.id)
 
+  /** The key of a stored media is the one of the timeline index : its stored timestamp, which a recomputed one
+    * may differ from until the media is written again (a synchronization does it).
+    */
+  private def storedMediaAccessKey(daoMedia: DaoMedia): MediaAccessKey = MediaAccessKey(daoMedia.timestamp.toInstant, daoMedia.originalId)
+
   private def daoMediaToMediaTuple(daoMedia: DaoMedia) = {
     daoMedia2Media(daoMedia)
       .mapError(err => Option(ServiceDatabaseIssue(s"Couldn't convert back stored media: $err")))
-      .map(media => buildMediaAccessKey(media) -> media)
+      .map(media => storedMediaAccessKey(daoMedia) -> media)
   }
 
   override def mediaList(): Stream[ServiceStreamIssue, MediaTuple] = {
@@ -408,7 +413,7 @@ class MediaServiceLive private (
     collections.medias
       .update(id, _ => updatedMedia.transformInto[DaoMedia](using DaoMedia.transformer)) // to solve ambiguity with auto-derived transformer
       .mapError(err => ServiceDatabaseIssue(s"Couldn't update media : $err"))
-      .flatMap(mayBeDaoMedia => ZIO.foreach(mayBeDaoMedia)(daoMedia => daoMedia2Media(daoMedia).map(media => buildMediaAccessKey(media) -> media)))
+      .flatMap(mayBeDaoMedia => ZIO.foreach(mayBeDaoMedia)(daoMedia => daoMedia2Media(daoMedia).map(media => storedMediaAccessKey(daoMedia) -> media)))
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -1982,8 +1987,16 @@ class MediaServiceLive private (
         .flatMap(ZIO.foreach(_)(alias => originalGet(alias.originalId)))
         .map(_.flatten.filter(_.mediaPath == scanned.mediaPath))
 
+    // A known file read again keeps its record, but its shooting date as read now (e.g. sub-seconds read since)
+    def refreshed(known: Original): IO[ServiceIssue, Option[(original: Original, moved: Boolean)]] = {
+      val original = scanned.copy(id = known.id)
+      originalUpsert(known.copy(cameraShootDateTime = scanned.cameraShootDateTime))
+        .when(known.cameraShootDateTime != scanned.cameraShootDateTime)
+        .as(Some((original = original, moved = false)))
+    }
+
     val logic = originalGet(scanned.id).flatMap {
-      case Some(known) if known.mediaPath == scanned.mediaPath => ZIO.some((original = scanned, moved = false))
+      case Some(known) if known.mediaPath == scanned.mediaPath => refreshed(known)
       case Some(known)                                         =>
         originalFileExists(known).flatMap {
           case false => synchronizeRelink(vanished, scanned, known.id, known.mediaPath).asSome
@@ -1993,7 +2006,7 @@ class MediaServiceLive private (
         }
       case None                                                =>
         aliasTarget.flatMap {
-          case Some(target) => ZIO.some((original = scanned.copy(id = target.id), moved = false))
+          case Some(target) => refreshed(target)
           case None         =>
             vanishedClaim(vanished, stores, scanned).flatMap {
               case Some(found) => synchronizeRelink(vanished, scanned, found.originalId, found.mediaPath).asSome
@@ -2095,13 +2108,36 @@ class MediaServiceLive private (
                                collections.medias
                                  .upsert(input.original.id, _ => daoMedia)
                                  .zipLeft(assignNextPosition(input.original.id))
-                                 .flatMap(daoMedia => daoMedia2Media(daoMedia).map(media => (buildMediaAccessKey(media), media)))
+                                 .flatMap(daoMedia => daoMedia2Media(daoMedia).map(media => (storedMediaAccessKey(daoMedia), media)))
                                  .mapError(err => ServiceDatabaseIssue(s"Couldn't create media : $err"))
                              }
-      media             <- if (moved) synchronizeMovedMedia(currentMediaTuple.media, input.original, mayBeBag) else ZIO.succeed(currentMediaTuple.media)
+      placed            <- if (moved) synchronizeMovedMedia(currentMediaTuple.media, input.original, mayBeBag) else ZIO.succeed(currentMediaTuple.media)
+      media             <- synchronizeMediaTimestamp(placed)
     } yield (media, input.state)
     logic @@ LogContext.original(input.original)
   }
+
+  /** A media stored with another timestamp than its own (its shooting date read again with its sub-seconds, a
+    * file name order not yet applied, a bag date changed...) is written again with it, so the timeline index
+    * follows. The search engine gets it again only when the date moved by a second or more.
+    */
+  private def synchronizeMediaTimestamp(media: Media): IO[ServiceIssue, Media] =
+    collections.medias
+      .fetch(media.original.id)
+      .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch media : $err"))
+      .flatMap {
+        case Some(stored) if stored.timestamp.toInstant != media.timestamp.toInstant =>
+          val storedSecond = stored.timestamp.toInstant.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+          val newSecond    = media.timestamp.toInstant.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+          val before       = media.copy(shootDateTime = Some(ShootDateTime(stored.timestamp))) // only to unpublish it where it was
+          for {
+            _ <- collections.medias
+                   .update(media.original.id, current => current.copy(timestamp = media.timestamp))
+                   .mapError(err => ServiceDatabaseIssue(s"Couldn't update media timestamp : $err"))
+            _ <- searchRepublish(media, Some(before)).when(storedSecond != newSecond)
+          } yield media
+        case _                                                                        => ZIO.succeed(media)
+      }
 
   /** A moved media keeps all its own data (description, keywords, dates, locations, faces...), but
     * goes to the bag of its new directory, and is published again to the search engine.

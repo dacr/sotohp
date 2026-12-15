@@ -34,6 +34,25 @@ object OriginalBuilderSpec extends ZIOSpecDefault with TestDatasets {
           shootDateTime1.toString == "2022-07-19T10:15:25Z"
         )
       ),
+      test("shootDateTime keeps the exif sub-seconds, to the millisecond")(
+        for {
+          metadata2      <- from(readDrewMetadata(dataset1Example2))
+          shootDateTime2 <- from(extractShootDateTime(dataset1Example2)(metadata2))
+        } yield assertTrue(
+          shootDateTime2.offsetDateTime.toInstant == Instant.parse("2023-07-17T13:04:11.442Z")
+        )
+      ),
+      test("exif sub-seconds are parsed as a fraction of the second")(
+        assertTrue(
+          parseExifSubSecondMillis("93").contains(930),
+          parseExifSubSecondMillis("5").contains(500),
+          parseExifSubSecondMillis("090").contains(90),
+          parseExifSubSecondMillis("4421").contains(442),
+          parseExifSubSecondMillis(" 08 ").contains(80),
+          parseExifSubSecondMillis("").isEmpty,
+          parseExifSubSecondMillis("1a").isEmpty
+        )
+      ),
       test("camera name can be extracted")(
         for {
           metadata      <- from(readDrewMetadata(dataset1Example1))
