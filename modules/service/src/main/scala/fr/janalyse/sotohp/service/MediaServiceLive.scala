@@ -22,6 +22,7 @@ import fr.janalyse.sotohp.processor.{
   ObjectsDetectionProcessor
 }
 import fr.janalyse.sotohp.processor.model.*
+import fr.janalyse.sotohp.processor.config.CacheDataConfig
 import fr.janalyse.sotohp.search.SearchService
 import fr.janalyse.sotohp.search.model.MediaBag
 import json.*
@@ -65,6 +66,7 @@ class MediaServiceLive private (
   search: SearchService,
   collections: MediaServiceDatabase,
   processors: MediaServiceProcessors,
+  cacheDirectory: java.nio.file.Path, // sotohp.processors.data-cache.directory
   // ------------------------
   synchronizeStatusRef: Ref[SynchronizeStatus],
   synchronizeCompletionsRef: Ref[Chunk[Long]], // processing phase start then completed medias, epoch millis
@@ -72,6 +74,13 @@ class MediaServiceLive private (
 ) extends MediaService {
 
   // -------------------------------------------------------------------------------------------------------------------
+
+  // The normalized photos and the faces are stored with their absolute path, which goes stale once the cache
+  // directory moves: they are always read from the configured cache directory instead.
+  private def daoFaceToFace(daoFace: DaoDetectedFace): Face = {
+    val face = daoFace.transformInto[Face]
+    face.copy(path = FacePath(MediaServiceLive.rebaseCachePath(cacheDirectory, face.path.path)))
+  }
 
   private def daoMedia2Media(daoMedia: DaoMedia): IO[ServiceIssue, Media] = {
     for {
@@ -520,7 +529,7 @@ class MediaServiceLive private (
   def faceList(): Stream[ServiceStreamIssue, Face] = {
     collections.detectedFaces
       .stream()
-      .map(daoFace => daoFace.transformInto[Face])
+      .map(daoFaceToFace)
       .mapError(err => ServiceStreamInternalIssue(s"Couldn't collect medias : $err"))
   }
 
@@ -533,7 +542,7 @@ class MediaServiceLive private (
   def faceGet(faceId: FaceId): IO[ServiceIssue, Option[Face]] = {
     collections.detectedFaces
       .fetch(faceId)
-      .map(maybeDaoFace => maybeDaoFace.map(_.transformInto[Face]))
+      .map(maybeDaoFace => maybeDaoFace.map(daoFaceToFace))
       .mapError(err => ServiceDatabaseIssue(s"Couldn't fetch face : $err"))
   }
 
@@ -1092,7 +1101,7 @@ class MediaServiceLive private (
       .indexed(personId)
       .mapZIO { case (personId, (timestamp, faceId)) => collections.detectedFaces.fetch(faceId) }
       .filter(_.isDefined)
-      .map(_.get.transformInto[Face])
+      .map(found => daoFaceToFace(found.get))
       .mapError(err => ServiceStreamInternalIssue(s"Couldn't collect faces for person $personId : $err"))
   }
 
@@ -1406,7 +1415,9 @@ class MediaServiceLive private (
                     .into[OriginalNormalized]
                     .withFieldConst(_.original, original)
                     .transform
-    } yield result
+    } yield result.copy(normalized =
+      result.normalized.map(n => n.copy(path = NormalizedPath(MediaServiceLive.rebaseCachePath(cacheDirectory, n.path.path))))
+    )
   }
 
   def computeNormalized(originalId: OriginalId): IO[ServiceIssue, OriginalNormalized] = {
@@ -3293,11 +3304,26 @@ object MediaServiceLive {
     }.unit
   }
 
+  /** A cached file path re-based onto the cache directory : what follows `<any>` in
+    * `<any>/<storeId>/originals-cache/<originalId>/<file>` or `<any>/<storeId>/faces-cache/<file>` is kept. Any other
+    * path is returned unchanged.
+    */
+  def rebaseCachePath(cacheDirectory: java.nio.file.Path, stored: java.nio.file.Path): java.nio.file.Path = {
+    val count  = stored.getNameCount
+    val marker = (0 until count).lastIndexWhere { i =>
+      val name = stored.getName(i).toString
+      name == "originals-cache" || name == "faces-cache"
+    }
+    if (marker < 1 || marker == count - 1) stored
+    else cacheDirectory.resolve(stored.subpath(marker - 1, count))
+  }
+
   def setup(lmdb: LMDB, search: SearchService): IO[LMDBIssues | CoreIssue, MediaService] = for {
     _                          <- ZIO.foreachDiscard(allCollections)(col => lmdb.collectionAllocate(col).ignore)
     mediaServiceDatabase       <- setupMediaServiceDatabase(lmdb)
     _                          <- backfillPositionalIndex(mediaServiceDatabase)
     processors                 <- setupProcessors()
+    cacheDirectory             <- CacheDataConfig.config.map(config => java.nio.file.Path.of(config.directory))
     // Background warm-up: downloads the missing GeoNames files then loads them. `geoPlace` is
     // memoized, so whoever needs places meanwhile waits on this same allocation.
     _                          <- processors.geoPlace.ignoreLogged.forkDaemon
@@ -3309,6 +3335,7 @@ object MediaServiceLive {
     search,
     mediaServiceDatabase,
     processors,
+    cacheDirectory,
     // ------------------------
     synchronizeStatusReference,
     synchronizeCompletionsRef,
