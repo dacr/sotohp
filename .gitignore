@@ -53,3 +53,10 @@ david-keyword-rules.json
 
 # temporary code
 **/BagRenameMigrationTool.scala
+
+# local captioning runs and one-off scripts
+/gpu5060.txt
+/l5060_*.txt
+/refresh-captions.log
+/refresh-captions.sh
+/search-for-*.sh
