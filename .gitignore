@@ -33,6 +33,8 @@ out/
 tsconfig.tsbuildinfo
 frontend-user-interface/lib/api-types.ts
 frontend-user-interface/next-env.d.ts
+web-app/src/lib/api-types.ts
+web-app/dist/
 project/target/
 project/project/
 project/metals.sbt

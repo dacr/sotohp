@@ -38,11 +38,19 @@ case class MediaTimelineAnchor(
   timestamp: Instant
 )
 
-// Exact media count plus one anchor every `step` medias, newest-first.
+// How many medias one calendar day holds, in the time zone the timeline was asked for.
+case class MediaTimelineDay(
+  date: java.time.LocalDate,
+  count: Long
+)
+
+// Exact media count plus one anchor every `step` medias, newest-first. The days, newest-first too and
+// adding up to `total`, only come with a time zone : without one there is no calendar day.
 case class MediaTimeline(
   total: Long,
   step: Int,
-  anchors: List[MediaTimelineAnchor]
+  anchors: List[MediaTimelineAnchor],
+  days: List[MediaTimelineDay] = Nil
 )
 
 trait MediaService {
@@ -58,7 +66,7 @@ trait MediaService {
   def mediaNext(nearKey: MediaAccessKey): IO[ServiceIssue, Option[MediaTuple]]
   def mediaLast(): IO[ServiceIssue, Option[MediaTuple]]
   def mediaStream(fromKey: MediaAccessKey, backward: Boolean, limit: Int, inclusive: Boolean): Stream[ServiceStreamIssue, MediaTuple]
-  def mediaTimeline(step: Int): IO[ServiceIssue, MediaTimeline]
+  def mediaTimeline(step: Int, daysZone: Option[java.time.ZoneId] = None): IO[ServiceIssue, MediaTimeline]
   def mediaGet(key: MediaAccessKey): IO[ServiceIssue, Option[MediaTuple]]
   def mediaGet(id: OriginalId): IO[ServiceIssue, Option[MediaTuple]]
   def mediaGetAt(index: Long): IO[ServiceIssue, Option[MediaTuple]]
@@ -469,7 +477,7 @@ object MediaService {
   def mediaStream(fromKey: MediaAccessKey, backward: Boolean, limit: Int, inclusive: Boolean = false): ZStream[MediaService, ServiceStreamIssue, MediaTuple] =
     ZStream.serviceWithStream(_.mediaStream(fromKey, backward, limit, inclusive))
 
-  def mediaTimeline(step: Int): ZIO[MediaService, ServiceIssue, MediaTimeline] = ZIO.serviceWithZIO(_.mediaTimeline(step))
+  def mediaTimeline(step: Int, daysZone: Option[java.time.ZoneId] = None): ZIO[MediaService, ServiceIssue, MediaTimeline] = ZIO.serviceWithZIO(_.mediaTimeline(step, daysZone))
 
   def mediaGet(key: MediaAccessKey): ZIO[MediaService, ServiceIssue, Option[MediaTuple]] = ZIO.serviceWithZIO(_.mediaGet(key))
 

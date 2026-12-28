@@ -97,7 +97,7 @@
       };
 
       # ---------------------------------------------------------------------------------------------
-      # The web user interface, a Next.js static export served by the API
+      # The classic web user interface, a Next.js static export served by the API at /
       ui = stable.buildNpmPackage {
         pname = "sotohp-ui";
         inherit version;
@@ -122,6 +122,30 @@
         '';
       };
 
+      # The web app, for every device, served by the API at /app/
+      webApp = stable.buildNpmPackage {
+        pname = "sotohp-web-app";
+        inherit version;
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./docs/sotohp-api-docs.json  # the API types are generated from it (prebuild)
+            (lib.fileset.difference ./web-app (lib.fileset.unions (map lib.fileset.maybeMissing [
+              ./web-app/node_modules
+              ./web-app/dist
+              ./web-app/src/lib/api-types.ts
+            ])))
+          ];
+        };
+        sourceRoot = "source/web-app";
+        npmDepsHash = "sha256-oLvTitCcXWxT1PoDnve6k4wxQ3UZYGd/+wKGJ2+x1LI=";
+        doCheck = true;
+        checkPhase = "npm test";
+        installPhase = ''
+          cp -r dist $out
+        '';
+      };
+
       # ---------------------------------------------------------------------------------------------
       package = stable.stdenvNoCC.mkDerivation {
         pname = "sotohp";
@@ -130,7 +154,9 @@
         nativeBuildInputs = [ stable.makeWrapper ];
         installPhase = ''
           install -Dm644 ${api}/sotohp-api.jar $out/share/sotohp/sotohp-api.jar
-          ln -s ${ui} $out/share/sotohp/ui
+          # copied : the API only serves the files really inside its folder, not links leaving it
+          cp -r --no-preserve=mode ${ui} $out/share/sotohp/ui
+          cp -r --no-preserve=mode ${webApp} $out/share/sotohp/ui/app
           # magick : the photos formats java cannot read (HEIC...)
           makeWrapper ${jdk}/bin/java $out/bin/sotohp \
             --add-flags "${lib.concatStringsSep " " jvmOptions}" \
@@ -146,6 +172,7 @@
       packages = {
         default = package;
         inherit deps api ui;
+        web-app = webApp;
       };
 
       devShells.default = stable.mkShell {

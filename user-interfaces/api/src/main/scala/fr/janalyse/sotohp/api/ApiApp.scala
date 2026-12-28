@@ -997,6 +997,36 @@ object ApiApp extends ZIOAppDefault {
       .serverLogic[ApiEnv](user => rawMediaAccessKey => addCacheHeader(mediaGetImageBytesLogic(rawMediaAccessKey, WhichMedia.Miniature)))
 
   // -------------------------------------------------------------------------------------------------------------------
+  // Between the miniature (256 pixels, blurred on a phone's dense screen) and the normalized rendition (1920 pixels,
+  // far too heavy for a grid) : rendered at its first request then kept on disk (MediaTiles).
+
+  val mediaContentGetTileEndpoint =
+    secureMediaEndpoint()
+      .name("Get media tile image")
+      .summary("Get media image content sized for the tiles of a grid on a high density screen")
+      .get
+      .in(path[String]("mediaAccessKey"))
+      .in("content" / "tile")
+      .out(header[String]("Content-Type"))
+      .out(header[String]("Cache-Control"))
+      .out(byteArrayBody)
+      .errorOutVariantPrepend(statusForApiInternalError)
+      .errorOutVariantPrepend(statusForApiResourceNotFound)
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user =>
+        rawMediaAccessKey =>
+          for {
+            mediaKey <- extractMediaAccessKey(rawMediaAccessKey)
+            config   <- ApiConfig.config.orDie
+            bytes    <- MediaTiles
+                          .tile(mediaKey)
+                          .logError("Couldn't render media tile")
+                          .mapError(_ => ApiInternalError("Couldn't render media tile"))
+                          .someOrFail(ApiResourceNotFound("No image for this media yet"))
+          } yield (MediaType.ImageJpeg.toString, s"private, max-age=${config.cacheMaxAgeSeconds}", bytes)
+      )
+
+  // -------------------------------------------------------------------------------------------------------------------
 
   def mediaListLogic(filterHasLocation: Option[Boolean]): ZStream[MediaService, Throwable, ApiMedia] = {
     MediaService
@@ -1127,31 +1157,35 @@ object ApiApp extends ZIOAppDefault {
   val mediaTimelineDefaultStep = 100
   val mediaTimelineMinStep     = 20
 
-  def mediaTimelineLogic(step: Option[Int]): ZIO[MediaService, ApiInternalError, ApiMediaTimeline] = {
+  def mediaTimelineLogic(step: Option[Int], zone: Option[String]): ZIO[MediaService, ApiIssue, ApiMediaTimeline] = {
     val effectiveStep = step.getOrElse(mediaTimelineDefaultStep).max(mediaTimelineMinStep).min(mediaStreamMaxLimit)
-    MediaService
-      .mediaTimeline(effectiveStep)
-      .mapBoth(
-        err => ApiInternalError("Couldn't build the media timeline"),
-        timeline =>
-          ApiMediaTimeline(
-            total = timeline.total,
-            step = timeline.step,
-            anchors = timeline.anchors.map(anchor => ApiMediaTimelineAnchor(offset = anchor.offset, accessKey = anchor.accessKey, timestamp = anchor.timestamp))
-          )
-      )
+    for {
+      daysZone <- ZIO
+                    .foreach(zone)(name => ZIO.attempt(java.time.ZoneId.of(name)))
+                    .mapError(_ => ApiInvalidOrMissingInput("Unknown time zone, expected a name such as Europe/Paris"))
+      timeline <- MediaService
+                    .mediaTimeline(effectiveStep, daysZone)
+                    .mapError(_ => ApiInternalError("Couldn't build the media timeline"))
+    } yield ApiMediaTimeline(
+      total = timeline.total,
+      step = timeline.step,
+      anchors = timeline.anchors.map(anchor => ApiMediaTimelineAnchor(offset = anchor.offset, accessKey = anchor.accessKey, timestamp = anchor.timestamp)),
+      days = timeline.days.map(day => ApiMediaTimelineDay(date = day.date, count = day.count))
+    )
   }
 
   val mediaTimelineEndpoint =
     secureMediaEndpoint(true)
       .name("Media timeline")
-      .summary("Total media count plus a newest-first seek table with one anchor key every `step` medias")
+      .summary("Total media count plus a newest-first seek table with one anchor key every `step` medias, and the medias of each day when a time zone is given")
       .in("timeline")
       .in(query[Option[Int]]("step").description(s"medias between two anchors (default $mediaTimelineDefaultStep, clamped to [$mediaTimelineMinStep, $mediaStreamMaxLimit])"))
+      .in(query[Option[String]]("zone").description("time zone (Europe/Paris...) of the days to count the medias of, no days without it"))
       .get
       .out(jsonBody[ApiMediaTimeline])
       .errorOutVariantPrepend(statusForApiInternalError)
-      .serverLogic[ApiEnv](user => step => mediaTimelineLogic(step))
+      .errorOutVariantPrepend(statusForApiInvalidRequestError)
+      .serverLogic[ApiEnv](user => (step, zone) => mediaTimelineLogic(step, zone))
 
   // -------------------------------------------------------------------------------------------------------------------
   enum MediaSelector {
@@ -1278,9 +1312,10 @@ object ApiApp extends ZIOAppDefault {
 
   // -------------------------------------------------------------------------------------------------------------------
 
-  val faceListLogic: ZStream[MediaService, Throwable, ApiDetectedFace] = {
+  def faceListLogic(inferred: Boolean): ZStream[MediaService, Throwable, ApiDetectedFace] = {
     MediaService
       .faceList()
+      .filter(face => !inferred || (face.identifiedPersonId.isEmpty && face.inferredIdentifiedPersonId.isDefined))
       .map(face => face.transformInto[ApiDetectedFace])
       .mapError(err => ApiInternalError("Couldn't list detected faces"))
   }
@@ -1289,6 +1324,7 @@ object ApiApp extends ZIOAppDefault {
     secureFaceEndpoint(true)
       .name("List faces")
       .summary("Stream people faces")
+      .in(query[Option[Boolean]]("inferred").description("if true, only the faces whose person was inferred and still has to be confirmed"))
       .get
       .out(
         streamBody(ZioStreams)(ApiDetectedFace.apiDetectedFaceSchema, NdJson, Some(StandardCharsets.UTF_8))
@@ -1297,10 +1333,10 @@ object ApiApp extends ZIOAppDefault {
       ) // TODO how to provide information about the fact we want NDJSON output of ApiDetectedFace ?
       .errorOutVariantPrepend(statusForApiInternalError)
       .serverLogic[ApiEnv](user =>
-        _ =>
+        inferred =>
           for {
             ms        <- ZIO.service[MediaService]
-            byteStream = faceListLogic
+            byteStream = faceListLogic(inferred.getOrElse(false))
                            .map(writeToString(_))
                            .intersperse("\n")
                            .via(ZPipeline.utf8Encode)
@@ -2684,6 +2720,7 @@ object ApiApp extends ZIOAppDefault {
     mediaContentGetOriginalEndpoint,
     mediaContentGetNormalizedEndpoint,
     mediaContentGetMiniatureEndpoint,
+    mediaContentGetTileEndpoint,
     // -------------------------
     mediaFacesGetEndpoint,
     // -------------------------
@@ -2764,7 +2801,10 @@ object ApiApp extends ZIOAppDefault {
     )
   )
 
-  // The UI is a Next.js static export (`next build` with output: 'export'): a whole directory
+  // Two web user interfaces are served : the classic one at the root, described below, and the touch friendly one
+  // (web-app/, a Vite build) under /app, from the directory of the same name inside the classic one's.
+  //
+  // The classic UI is a Next.js static export (`next build` with output: 'export'): a whole directory
   // tree (per-route index.html, hashed _next/ assets, public/ files including
   // service-worker.js) rather than a handful of fixed names. One generic recursive static-file
   // endpoint rooted at uiBaseDir, using Files' own `defaultFile` SPA fallback (serves root
@@ -2782,14 +2822,21 @@ object ApiApp extends ZIOAppDefault {
   // file (a name with an extension, or anything under _next/) is a 404, not the SPA fallback page : answering HTML
   // for a script broke the navigation silently. The cache headers come with `uiCacheControl`.
   def htmlStaticAssets(uiBaseDir: String): List[ZServerEndpoint[ApiEnv, Any]] = {
-    val base    = Path.of(uiBaseDir)
-    val options = FilesOptions
-      .default[Task]
-      .defaultFile(List("index.html"))
-      .calculateETag(uiFileETag)
-      .fileFilter(segments => !uiMissingFile(base, segments))
-    staticFilesServerEndpoints[Task](emptyInput)(uiBaseDir, options).map(_.widen[ApiEnv])
+    def assets(prefix: EndpointInput[Unit], base: Path) = {
+      val options = FilesOptions
+        .default[Task]
+        .defaultFile(List("index.html"))
+        .calculateETag(uiFileETag)
+        .fileFilter(segments => !uiMissingFile(base, segments))
+      staticFilesServerEndpoints[Task](prefix)(base.toString, options).map(_.widen[ApiEnv])
+    }
+    val base   = Path.of(uiBaseDir)
+    val webApp = base.resolve(webAppPrefix)
+    // its own endpoint, before the root's : a route of the web app falls back on its own page, not on the classic one
+    (if (Files.isDirectory(webApp)) assets(webAppPrefix, webApp) else Nil) ++ assets(emptyInput, base)
   }
+
+  val webAppPrefix = "app"
 
   private val uiFileDigests = new java.util.concurrent.ConcurrentHashMap[String, String]()
 
@@ -2813,12 +2860,12 @@ object ApiApp extends ZIOAppDefault {
       (segments.head == "_next" || segments.last.contains('.')) &&
       !java.nio.file.Files.exists(base.resolve(segments.mkString("/")).normalize())
 
-  /** Next's hashed assets (`/_next/static/`) never change : cached for good. The pages and route payloads keep their
+  /** The hashed assets (Next's `/_next/static/`, the web app's `/app/assets/`) never change : cached for good. The pages and route payloads keep their
     * names across builds : always revalidated (against their content ETag). The API answers set their own headers.
     */
   def uiCacheControlFor(path: String): Option[String] =
     if (path.startsWith("/api/") || path.startsWith("/docs")) None
-    else if (path.startsWith("/_next/static/")) Some("public, max-age=31536000, immutable")
+    else if (path.startsWith("/_next/static/") || path.startsWith(s"/$webAppPrefix/assets/")) Some("public, max-age=31536000, immutable")
     else Some("no-cache")
 
   /** Browsers kept the files served before `uiCacheControl` existed (no Cache-Control, dated 1970 : heuristically

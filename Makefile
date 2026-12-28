@@ -150,6 +150,7 @@ api-universal-stage:
 	mill -i user-interfaces.api.universalStage
 
 test: ui
+	(cd $(WEB_APP_SRC) && npm test)
 	export PHOTOS_ELASTIC_ENABLED=false && \
 	  export PHOTOS_FILE_SYSTEM_SEARCH_LOCK_DIRECTORY="" && \
       mill __.test
@@ -200,31 +201,45 @@ publish: ui
 
 # -----------------------------------------------------------------------------
 # Frontend UI build
-# Sources live in frontend-user-interface and are built/copied into
-# frontend-user-interface-dist which is served by the API at the root path /
+# Two interfaces, built/copied into frontend-user-interface-dist which is served by the API :
+#   web-app                  the one for every device, from phones to big displays, at /app/
+#   frontend-user-interface  the classic one, for desktop browsers, at the root path /
 # -----------------------------------------------------------------------------
 
 UI_SRC := frontend-user-interface
+WEB_APP_SRC := web-app
 UI_DIST := frontend-user-interface-dist
 
-.PHONY: ui ui-openapi ui-clean
+.PHONY: ui ui-classic ui-web-app ui-openapi ui-clean
+
+ui: ui-classic ui-web-app
+	@echo "[UI] Done. Serve at http://127.0.0.1:8080/app/ and http://127.0.0.1:8080/ (after 'make api')"
 
 # The UI is a Next.js app (static export, output: 'export' — see next.config.ts): `npm run build`
 # regenerates lib/api-types.ts from the OpenAPI spec (prebuild hook) and emits plain HTML/JS/CSS
 # into $(UI_SRC)/out, which is then copied verbatim into $(UI_DIST) for the API to serve.
-ui: ui-openapi
+ui-classic: ui-openapi
 	@echo "[UI] Building Next.js static export"
 	(cd $(UI_SRC) && npm ci --silent || npm install --silent)
 	(cd $(UI_SRC) && npm run build)
 	@echo "[UI] Copying into $(UI_DIST)"
-	rm -rf $(UI_DIST)
 	mkdir -p $(UI_DIST)
+	find $(UI_DIST) -mindepth 1 -maxdepth 1 ! -name app -exec rm -rf {} +
 	cp -r $(UI_SRC)/out/. $(UI_DIST)/
-	@echo "[UI] Done. Serve at http://127.0.0.1:8080/ (after 'make api')"
+
+# The web app (Vite, see web-app/vite.config.ts), `npm run build` generates its API types too.
+ui-web-app: ui-openapi
+	@echo "[UI] Building the web app"
+	(cd $(WEB_APP_SRC) && npm ci --silent || npm install --silent)
+	(cd $(WEB_APP_SRC) && npm run build)
+	@echo "[UI] Copying into $(UI_DIST)/app"
+	rm -rf $(UI_DIST)/app
+	mkdir -p $(UI_DIST)
+	cp -r $(WEB_APP_SRC)/dist $(UI_DIST)/app
 
 ui-openapi: openapi-spec
 	@echo "[UI] OpenAPI spec generated (docs/sotohp-api-docs.json)"
 
 ui-clean:
-	rm -rf $(UI_DIST) $(UI_SRC)/out $(UI_SRC)/.next
+	rm -rf $(UI_DIST) $(UI_SRC)/out $(UI_SRC)/.next $(WEB_APP_SRC)/dist
 

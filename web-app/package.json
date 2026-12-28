@@ -1,0 +1,34 @@
+{
+  "name": "sotohp-web-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "gen:types": "openapi-typescript ../docs/sotohp-api-docs.json -o src/lib/api-types.ts",
+    "predev": "npm run gen:types",
+    "prebuild": "npm run gen:types",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "pretest": "npm run gen:types",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.1",
+    "@tanstack/react-query": "^5.109.0",
+    "keycloak-js": "^26.2.5",
+    "leaflet": "^1.9.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "supercluster": "^9.1.0"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9.23",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

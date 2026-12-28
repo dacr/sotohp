@@ -41,6 +41,8 @@ object MediaServiceTimelineTest extends BaseSpecDefault {
         _        <- MediaService.synchronizeWait()
         expected <- walkNewestFirst
         timeline <- MediaService.mediaTimeline(step)
+        zone      = java.time.ZoneId.of("Europe/Paris")
+        byDay    <- MediaService.mediaTimeline(step, Some(zone))
         // Reassemble the collection page by page, exactly as the mosaic does.
         pages    <- ZIO.foreach(timeline.anchors)(anchor => MediaService.mediaStream(anchor.accessKey, backward = true, limit = step, inclusive = true).runCollect.map(_.toList.map(_.key)))
         assembled = pages.flatten
@@ -54,6 +56,14 @@ object MediaServiceTimelineTest extends BaseSpecDefault {
         timeline.step == step,
         // One anchor per page, at exact multiples of the step.
         timeline.anchors.map(_.offset) == List(0L, 5L, 10L),
+        // The days are only counted for a time zone, they tile the collection too, newest first.
+        timeline.days.isEmpty,
+        byDay.copy(days = Nil) == timeline,
+        byDay.days.map(day => day.date -> day.count) ==
+          expected.map(_.toNative.timestamp.atZone(zone).toLocalDate).foldRight(List.empty[(java.time.LocalDate, Long)]) {
+            case (date, (head, count) :: older) if head == date => (head, count + 1L) :: older
+            case (date, days)                                   => (date, 1L) :: days
+          },
         // Each anchor really is the media at its offset.
         timeline.anchors.forall(anchor => expected(anchor.offset.toInt) == anchor.accessKey),
         // Anchors run newest-first, matching the order the mosaic renders.

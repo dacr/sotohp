@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#4b1d5e"/>
+  <!-- the print behind, tilted -->
+  <rect x="12" y="15" width="38" height="32" rx="3" fill="#c9a6dc" stroke="#7a3f96" stroke-width="2" transform="rotate(-12 32 34)"/>
+  <!-- the photo in front: mountains under the sun -->
+  <rect x="15" y="20" width="38" height="32" rx="3" fill="#ead9f4" stroke="#7a3f96" stroke-width="2"/>
+  <path d="M19 46 L29 34 L35 41 L39 37 L49 46" fill="none" stroke="#7a3f96" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the sun, the gold accent -->
+  <circle cx="43" cy="28" r="4.5" fill="#ffc21a" stroke="#4b1d5e" stroke-width="1.5"/>
+</svg>

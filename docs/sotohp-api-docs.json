@@ -643,7 +643,7 @@
         "tags" : [
           "Media"
         ],
-        "summary" : "Total media count plus a newest-first seek table with one anchor key every `step` medias",
+        "summary" : "Total media count plus a newest-first seek table with one anchor key every `step` medias, and the medias of each day when a time zone is given",
         "operationId" : "Media timeline",
         "parameters" : [
           {
@@ -654,6 +654,15 @@
             "schema" : {
               "type" : "integer",
               "format" : "int32"
+            }
+          },
+          {
+            "name" : "zone",
+            "in" : "query",
+            "description" : "time zone (Europe/Paris...) of the days to count the medias of, no days without it",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
             }
           }
         ],
@@ -669,11 +678,11 @@
             }
           },
           "400" : {
-            "description" : "Invalid value for: query parameter step",
+            "description" : "Invalid identifier provided",
             "content" : {
-              "text/plain" : {
+              "application/json" : {
                 "schema" : {
-                  "type" : "string"
+                  "$ref" : "#/components/schemas/InvalidOrMissingInput"
                 }
               }
             }
@@ -1838,6 +1847,111 @@
         ]
       }
     },
+    "/api/media/{mediaAccessKey}/content/tile" : {
+      "get" : {
+        "tags" : [
+          "Media"
+        ],
+        "summary" : "Get media image content sized for the tiles of a grid on a high density screen",
+        "operationId" : "Get media tile image",
+        "parameters" : [
+          {
+            "name" : "mediaAccessKey",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "",
+            "headers" : {
+              "Content-Type" : {
+                "required" : true,
+                "schema" : {
+                  "type" : "string"
+                }
+              },
+              "Cache-Control" : {
+                "required" : true,
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "content" : {
+              "application/octet-stream" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Invalid identifier provided",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InvalidOrMissingInput"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Authentication failed",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "Insufficient permissions",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorSecurity"
+                }
+              }
+            }
+          },
+          "404" : {
+            "description" : "Couldn't find the request resource",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorResourceNotFound"
+                }
+              }
+            }
+          },
+          "500" : {
+            "description" : "Something went wrong with the backend",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ErrorInternal"
+                }
+              }
+            }
+          }
+        },
+        "security" : [
+          {
+            
+          },
+          {
+            "httpAuth" : [
+            ]
+          }
+        ]
+      }
+    },
     "/api/media/{mediaAccessKey}/faces" : {
       "get" : {
         "tags" : [
@@ -1935,6 +2049,17 @@
         ],
         "summary" : "Stream people faces",
         "operationId" : "List faces",
+        "parameters" : [
+          {
+            "name" : "inferred",
+            "in" : "query",
+            "description" : "if true, only the faces whose person was inferred and still has to be confirmed",
+            "required" : false,
+            "schema" : {
+              "type" : "boolean"
+            }
+          }
+        ],
         "responses" : {
           "200" : {
             "description" : "NDJSON (one Store JSON object per line)",
@@ -1942,6 +2067,16 @@
               "application/x-ndjson" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/DetectedFace"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "Invalid value for: query parameter inferred",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
                 }
               }
             }
@@ -6894,6 +7029,12 @@
             "items" : {
               "$ref" : "#/components/schemas/MediaTimelineAnchor"
             }
+          },
+          "days" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MediaTimelineDay"
+            }
           }
         }
       },
@@ -6916,6 +7057,24 @@
           "timestamp" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "MediaTimelineDay" : {
+        "title" : "MediaTimelineDay",
+        "type" : "object",
+        "required" : [
+          "date",
+          "count"
+        ],
+        "properties" : {
+          "date" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },

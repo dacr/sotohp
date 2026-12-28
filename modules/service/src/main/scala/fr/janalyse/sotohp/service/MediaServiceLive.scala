@@ -40,7 +40,7 @@ import io.scalaland.chimney.dsl.*
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
-import java.time.{Instant, OffsetDateTime}
+import java.time.{Instant, OffsetDateTime, ZoneId}
 import java.util.UUID
 import java.util.regex.Pattern
 import scala.annotation.tailrec
@@ -319,21 +319,35 @@ class MediaServiceLive private (
   // absolute offset into a key it can stream from, in one round trip instead of walking there.
   // Cost is one read transaction of N cursor steps (microseconds each) and a result of N/step
   // entries, so `step` trades payload size against how many extra items a client must skip.
-  override def mediaTimeline(step: Int): IO[ServiceIssue, MediaTimeline] = {
+  // With a time zone the same walk also counts the medias of each calendar day : a client can lay out
+  // one section per day exactly, before reading any media.
+  override def mediaTimeline(step: Int, daysZone: Option[ZoneId]): IO[ServiceIssue, MediaTimeline] = {
     val safeStep = math.max(1, step)
+
+    def countDay(timestamp: Instant, days: List[MediaTimelineDay]): List[MediaTimelineDay] =
+      daysZone match {
+        case None       => Nil
+        case Some(zone) =>
+          val date = timestamp.atZone(zone).toLocalDate
+          days match {
+            case day :: older if day.date == date => day.copy(count = day.count + 1L) :: older
+            case _                                => MediaTimelineDay(date, 1L) :: days
+          }
+      }
+
     collections.originalIdByTimestamp
       .readOnly { ops =>
-        def loop(currentKey: Option[(Instant, OriginalId)], count: Long, acc: List[MediaTimelineAnchor]): IO[zio.lmdb.FetchErrors, MediaTimeline] = {
+        def loop(currentKey: Option[(Instant, OriginalId)], count: Long, acc: List[MediaTimelineAnchor], days: List[MediaTimelineDay]): IO[zio.lmdb.FetchErrors, MediaTimeline] = {
           currentKey match {
-            case None                          => ZIO.succeed(MediaTimeline(total = count, step = safeStep, anchors = acc.reverse))
+            case None                          => ZIO.succeed(MediaTimeline(total = count, step = safeStep, anchors = acc.reverse, days = days.reverse))
             case Some(key @ (timestamp, oid))  =>
               val nextAcc =
                 if (count % safeStep == 0) MediaTimelineAnchor(offset = count, accessKey = MediaAccessKey(timestamp, oid), timestamp = timestamp) :: acc
                 else acc
-              ops.previous(key).flatMap(found => loop(found.map((k, _) => k), count + 1L, nextAcc))
+              ops.previous(key).flatMap(found => loop(found.map((k, _) => k), count + 1L, nextAcc, countDay(timestamp, days)))
           }
         }
-        ops.last().flatMap(found => loop(found.map((k, _) => k), 0L, Nil))
+        ops.last().flatMap(found => loop(found.map((k, _) => k), 0L, Nil, Nil))
       }
       .mapError(err => ServiceDatabaseIssue(s"Couldn't walk media timestamp index: $err"))
       .logError("Couldn't build the media timeline")

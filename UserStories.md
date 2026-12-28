@@ -4,8 +4,11 @@
 > support for `BirthName`). All frontend changes up to this commit are reflected
 > below._
 
-This document captures every end-user feature exposed through the **Sotohp** web
-user interface (`frontend-user-interface/`). It was reverse-engineered from the
+The web app (`web-app/`, at `/app/`) offers the same features on every device, in
+its own way : see [docs/web-app.md](docs/web-app.md).
+
+This document captures every end-user feature exposed through the **classic**
+Sotohp web user interface (`frontend-user-interface/`). It was reverse-engineered from the
 running single-page app and is organised by functional area. Each story is
 written from the user's perspective and followed by the concrete behaviours that
 implement it.

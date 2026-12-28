@@ -121,6 +121,10 @@ export function NavHeader() {
             {tab.label}
           </Link>
         ))}
+        {/* another application, not a route of this one */}
+        <a href="/app/" title="The interface for every device, phones and tablets included">
+          New interface
+        </a>
         <WriteLockControl />
         {authEnabled && (
           <button className="logout-btn" onClick={logout}>
