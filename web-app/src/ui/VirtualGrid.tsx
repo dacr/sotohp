@@ -26,12 +26,12 @@ export function VirtualGrid({ id, count, minWidth = 160, minColumns = 1, columns
   const { width, top } = useMeasure(container);
   const view = useViewport();
 
-  const grid = useMemo(() => {
-    const columns = columnsFor ? columnsFor(width) : Math.max(minColumns, Math.floor((width + gap) / (minWidth + gap)));
-    const tile = Math.max(1, (width - gap * (columns - 1)) / columns);
-    const row = (height ? height(tile) : tile) + gap;
-    return { columns, tile, row, total: Math.ceil(count / columns) * row };
-  }, [width, count, minWidth, minColumns, columnsFor, gap, height]);
+  const columns = columnsFor ? columnsFor(width) : Math.max(minColumns, Math.floor((width + gap) / (minWidth + gap)));
+  const tile = Math.max(1, (width - gap * (columns - 1)) / columns);
+  const row = (height ? height(tile) : tile) + gap;
+  const total = Math.ceil(count / columns) * row;
+  // renewed with its sizes only, not with the functions given : a new grid puts the page back at its place
+  const grid = useMemo(() => ({ columns, tile, row, total }), [columns, tile, row, total]);
 
   useKeptPlace(
     grid,
