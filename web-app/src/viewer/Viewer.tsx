@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DetectedFace, Media } from "../lib/api-client";
-import { useMedia, useMediaActions, useMediaFaces, useOriginalKey } from "../lib/data";
+import { useMedia, useMediaActions, useMediaFaces, useOriginalKey, usePortfoliosByOriginal } from "../lib/data";
 import { downloadOriginals } from "../lib/download";
 import { useFaceActions } from "../lib/faces";
 import { bagTitle, mediaDate, placeName } from "../lib/format";
@@ -84,6 +84,8 @@ export function Viewer({ accessKey }: { accessKey: string }) {
   const before = useItem(source, index - 1);
   const after = useItem(source, index + 1);
   const { data: media, error } = useMedia(accessKey, itemHere?.media);
+  const portfolios = usePortfoliosByOriginal();
+  const inPortfolio = !!media && portfolios.has(media.original.id);
 
   const goTo = useCallback(
     async (to: number, from = viewerSource()) => {
@@ -311,7 +313,7 @@ export function Viewer({ accessKey }: { accessKey: string }) {
         </button>
         <div className="viewer-actions wide-only">
           <IconButton icon="star" label={media?.starred ? "Remove the star (S)" : "Star (S)"} filled={media?.starred} className={media?.starred ? "starred" : ""} onClick={toggleStar} />
-          <IconButton icon="addTo" label="Add to a portfolio (P)" onClick={() => setPanel("portfolio")} />
+          <IconButton icon={inPortfolio ? "inPortfolio" : "addTo"} label={inPortfolio ? "In a portfolio, add to another (P)" : "Add to a portfolio (P)"} className={inPortfolio ? "starred" : ""} onClick={() => setPanel("portfolio")} />
           <IconButton icon="edit" label="Edit (E)" onClick={() => setPanel("edit")} />
           <IconButton icon="rotateLeft" label="Turn left (Shift+R)" className="roomy-only" onClick={() => turn(-90)} />
           <IconButton icon="rotateRight" label="Turn right (R)" className="roomy-only" onClick={() => turn(90)} />
@@ -328,8 +330,8 @@ export function Viewer({ accessKey }: { accessKey: string }) {
         <button type="button" className={media?.starred ? "starred" : ""} aria-pressed={!!media?.starred} onClick={toggleStar}>
           <Icon name="star" filled={media?.starred} /> Star
         </button>
-        <button type="button" onClick={() => setPanel("portfolio")}>
-          <Icon name="addTo" /> Add to
+        <button type="button" className={inPortfolio ? "starred" : ""} aria-label={inPortfolio ? "In a portfolio, add to another" : "Add to a portfolio"} onClick={() => setPanel("portfolio")}>
+          <Icon name={inPortfolio ? "inPortfolio" : "addTo"} /> Add to
         </button>
         <button type="button" onClick={() => setPanel("edit")}>
           <Icon name="edit" /> Edit

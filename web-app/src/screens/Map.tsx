@@ -4,7 +4,7 @@ import L from "leaflet";
 import Supercluster, { type PointFeature } from "supercluster";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compareAccessKeys } from "../lib/access-key";
-import { useMedia } from "../lib/data";
+import { useMedia, usePortfoliosByOriginal } from "../lib/data";
 import { bagTitle, count, mediaDate, placeName } from "../lib/format";
 import { loadLocations, type PhotoPlace } from "../lib/locations";
 import { readPref, writePref } from "../lib/prefs";
@@ -231,6 +231,7 @@ function pin(url: string, place: PhotoPlace, size: number, active = false): L.Di
 
 function PlaceCard({ place, onOpen, onClose }: { place: PhotoPlace; onOpen: (tile: HTMLElement) => void; onClose: () => void }) {
   const { data: media } = useMedia(place.accessKey);
+  const portfolios = usePortfoliosByOriginal();
   return (
     <div className="place-card">
       <button type="button" onClick={(event) => onOpen(event.currentTarget)}>
@@ -242,7 +243,10 @@ function PlaceCard({ place, onOpen, onClose }: { place: PhotoPlace; onOpen: (til
           {media?.bag?.name && <span>{bagTitle(media.bag.name)}</span>}
           <span>{placeName(media?.place)}</span>
         </span>
-        {media?.starred && <Icon name="star" size={18} filled className="starred" />}
+        <span className="place-marks starred">
+          {media && portfolios.has(media.original.id) && <Icon name="inPortfolio" size={18} aria-hidden={false} aria-label="In a portfolio" />}
+          {media?.starred && <Icon name="star" size={18} filled aria-hidden={false} aria-label="Starred" />}
+        </span>
       </button>
       <IconButton icon="close" size={20} label="Close" onClick={onClose} />
     </div>

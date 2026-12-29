@@ -1134,6 +1134,7 @@ p + .field {
 }
 .tile-star,
 .tile-kind,
+.tile-cropped,
 .tile-portfolio {
   position: absolute;
   color: #fff;
@@ -1148,9 +1149,15 @@ p + .field {
   right: 6px;
   top: 6px;
 }
-.tile-portfolio {
+.tile-cropped {
   left: 6px;
   bottom: 6px;
+}
+/* beside the star's corner, the star keeps its place whether it is there or not */
+.tile-portfolio {
+  left: 5px;
+  bottom: 5px;
+  color: var(--sun);
 }
 .tile-check {
   position: absolute;
@@ -2057,6 +2064,10 @@ p + .field {
 }
 .place-card .tile-frame {
   height: 116px;
+}
+.place-marks {
+  display: flex;
+  gap: 6px;
 }
 .place-card strong,
 .place-card span > span {

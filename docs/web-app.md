@@ -23,6 +23,8 @@ settings).
 - **Photos** : the whole timeline at once (only what is in sight is loaded), five tile sizes (pinch, or the buttons), a
   date handle to drag, go to a date or an id. Selection : long press then slide, the round box of a tile, Shift+click ;
   star, add to a portfolio, download.
+- Every photo tile, the viewer and the map's card show whether the photo is starred, and whether a portfolio holds it (an
+  icon, no count ; the details name the portfolios).
 - **Viewer** : swipe, pinch, double tap, wheel ; pulled up for the details, down to close. Star, rotate, faces (confirm,
   name, draw a missing one, delete), edit, portfolio, similar photos, covers, download, slideshow, keyboard.
 - **Search**, **Similar photos**, **Map**, **Persons** (with the faces to confirm), **Bags**, **Portfolios** (crop,

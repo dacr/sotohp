@@ -199,7 +199,7 @@ export function Portfolio({ portfolioId }: { portfolioId: string }) {
               <button type="button" className="card-cover" aria-label={asset.description || "View this photo"} onClick={() => setViewed(index)}>
                 <AssetImage asset={asset} />
                 {asset.selectedBox && (
-                  <span className="tile-portfolio" title="Cropped">
+                  <span className="tile-cropped" title="Cropped">
                     <Icon name="crop" size={16} />
                   </span>
                 )}

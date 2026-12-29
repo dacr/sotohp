@@ -6,7 +6,6 @@ import { usePref } from "../lib/prefs";
 import { USUAL_DENSITY, densitiesFor } from "../lib/timeline-geometry";
 import { openPhoto } from "../viewer/source";
 import { useNarrow, useShort } from "./hooks";
-import { Icon } from "./icons";
 import { IconButton } from "./kit";
 import { PhotoTile } from "./PhotoTile";
 import { SelectionBar } from "./SelectionBar";
@@ -14,12 +13,6 @@ import { usePinchSteps, useSelection } from "./selection";
 import { VirtualGrid } from "./VirtualGrid";
 
 const SMALLEST = densitiesFor(390).length - 1;
-
-const IN_PORTFOLIO = (
-  <span className="tile-portfolio">
-    <Icon name="portfolios" size={16} />
-  </span>
-);
 
 export function PhotoList({ id, medias, header }: { id: string; medias: Media[]; header: (sizeButtons: ReactNode) => ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
@@ -61,7 +54,7 @@ export function PhotoList({ id, medias, header }: { id: string; medias: Media[];
               x={box.left}
               y={box.top}
               selected={selection.keys.has(media.accessKey)}
-              badge={portfolios.has(media.original.id) ? IN_PORTFOLIO : undefined}
+              inPortfolio={portfolios.has(media.original.id)}
             />
           );
         }}

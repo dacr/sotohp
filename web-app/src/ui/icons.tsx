@@ -21,6 +21,8 @@ const paths = {
   info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.7v.1" /></>,
   edit: <path d="M4 20l1-4.5L16 4.5a1.8 1.8 0 0 1 2.6 0l.9.9a1.8 1.8 0 0 1 0 2.6L8.5 19 4 20ZM14 6.5 17.5 10" />,
   add: <path d="M12 4.5v15M4.5 12h15" />,
+  // solid, as the star of a starred photo : read at 12 pixels over any photo
+  inPortfolio: <path fill="currentColor" stroke="none" fillRule="evenodd" d="M6.5 2.5h1.7v19H6.5a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM10 2.5h8.5a1 1 0 0 1 1 1v17a1 1 0 0 1-1 1H10v-19Zm2.4 4.4v2.2h4.3V6.9h-4.3Z" />,
   addTo: <><path d="M4 7v11.5A1.5 1.5 0 0 0 5.5 20H17" /><rect x="7.5" y="4" width="13" height="13" rx="1.5" /><path d="M14 7.5v6M11 10.5h6" /></>,
   check: <path d="m4.5 12.5 5 5 10-11" />,
   trash: <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 13h9.4l.8-13M10 11v5.5M14 11v5.5" />,

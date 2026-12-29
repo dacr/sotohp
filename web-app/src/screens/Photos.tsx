@@ -1,6 +1,7 @@
 // The whole collection, newest first, one section per day.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Media } from "../lib/api-client";
+import { usePortfoliosByOriginal } from "../lib/data";
 import { bagTitle, monthTitle, placeName, plural, sectionTitle } from "../lib/format";
 import { usePref } from "../lib/prefs";
 import { replaceQuery, useRoute } from "../lib/router";
@@ -23,6 +24,7 @@ export function Photos() {
   const container = useRef<HTMLDivElement>(null);
   const { width, top } = useMeasure(container);
   const view = useViewport();
+  const portfolios = usePortfoliosByOriginal();
   const short = useShort();
   const [density, setDensity] = usePref("app.photos.density", USUAL_DENSITY);
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -158,7 +160,7 @@ export function Photos() {
     const style = { transform: `translate(${position.x}px, ${position.y}px)`, width: position.size, height: position.size };
     tiles.push(
       media ? (
-        <PhotoTile key={media.accessKey} media={media} index={offset} size={position.size} x={position.x} y={position.y} selected={selection.keys.has(media.accessKey)} highlighted={highlighted === media.accessKey} />
+        <PhotoTile key={media.accessKey} media={media} index={offset} size={position.size} x={position.x} y={position.y} selected={selection.keys.has(media.accessKey)} highlighted={highlighted === media.accessKey} inPortfolio={portfolios.has(media.original.id)} />
       ) : (
         <span key={offset} className="tile tile-empty" style={style} />
       )

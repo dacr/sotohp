@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useState, type CSSProperties } from "react";
 import type { Media } from "../lib/api-client";
 import { bagTitle, mediaDate } from "../lib/format";
 import { displayRotationDegrees } from "../lib/orientation";
@@ -42,12 +42,13 @@ interface PhotoTileProps {
   height?: number;
   selected?: boolean;
   highlighted?: boolean;
-  badge?: ReactNode;
+  /** held by a portfolio at least */
+  inPortfolio?: boolean;
 }
 
-export const PhotoTile = memo(function PhotoTile({ media, index, size, x, y, height = size, selected, highlighted, badge }: PhotoTileProps) {
+export const PhotoTile = memo(function PhotoTile({ media, index, size, x, y, height = size, selected, highlighted, inPortfolio }: PhotoTileProps) {
   const small = size < 90;
-  const label = [mediaDate(media), bagTitle(media.bag?.name), media.starred && "starred"].filter(Boolean).join(", ");
+  const label = [mediaDate(media), bagTitle(media.bag?.name), media.starred && "starred", inPortfolio && "in a portfolio"].filter(Boolean).join(", ");
   return (
     <a
       className={`tile ${selected ? "selected" : ""} ${highlighted ? "highlighted" : ""}`}
@@ -70,7 +71,11 @@ export const PhotoTile = memo(function PhotoTile({ media, index, size, x, y, hei
             <Icon name="play" size={small ? 14 : 20} filled />
           </span>
         )}
-        {badge}
+        {inPortfolio && (
+          <span className="tile-portfolio">
+            <Icon name="inPortfolio" size={small ? 12 : 18} />
+          </span>
+        )}
       </span>
       {!small && <TileCheck />}
     </a>
