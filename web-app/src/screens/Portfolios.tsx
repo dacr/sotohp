@@ -335,7 +335,7 @@ function AssetViewer({ assets, index, onIndex, onClose, onEdit, onOpenWhole }: {
     <div className={`viewer ${bare ? "bare" : ""}`} role="dialog" aria-modal="true" aria-label="Portfolio photo">
       <div className="viewer-stage">
         {current ? (
-          <Stage ref={stage} current={current} previous={previous} next={next} original onMove={move} onTap={() => setBare(!bare)} onDismiss={onClose} onSwipeUp={() => {}} onZoomed={() => {}} />
+          <Stage ref={stage} current={current} previous={previous} next={next} onMove={move} onTap={() => setBare(!bare)} onDismiss={onClose} onSwipeUp={() => {}} onZoomed={() => {}} />
         ) : (
           missing === null && (
             <div className="viewer-error">

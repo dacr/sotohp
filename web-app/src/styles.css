@@ -2342,14 +2342,17 @@ summary {
   position: absolute;
   inset: 0;
 }
+.stage-track {
+  will-change: transform;
+}
 .slide {
   display: grid;
   place-items: center;
 }
+/* no will-change here : a zoomed photo would only be its small drawing enlarged (see carry in Stage.tsx) */
 .photo-box {
   position: relative;
   flex: none;
-  will-change: transform;
 }
 .slide.current .photo-box {
   view-transition-name: photo;

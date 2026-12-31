@@ -22,6 +22,8 @@ import { WritesLockedError } from "../lib/write-lock";
 
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 6;
+// the longest side of the normalized images, in pixels (sotohp.processors.normalizer.reference-size on the server)
+const NORMALIZED_SIDE = 1920;
 const ZOOM_STEP = 1.25;
 const PAN_STEP = 60;
 const LAST_MEDIA_KEY = "viewer.lastMediaAccessKey";
@@ -75,7 +77,6 @@ function ViewerPageInner() {
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [imgBox, setImgBox] = useState<{ width: number; height: number } | null>(null);
   const [imageRect, setImageRect] = useState<ImageRect>({ left: 0, top: 0, width: 0, height: 0 });
   const [facesEnabled, setFacesEnabled] = useState(false);
@@ -115,7 +116,10 @@ function ViewerPageInner() {
   // also, by construction, the rotation that brings the image into the frame the face boxes are
   // stored in - so FacesOverlay can go on placing them against imageRect with no angle of its own.
   const rotateDeg = displayRotationDegrees(media);
-  const wantsOriginal = isFullscreen || zoom > 1;
+  // The normalized image as long as it has enough pixels for the screen, the original once zoomed, or
+  // on a big or dense screen : there it is loaded aside (below), then takes the normalized one's place.
+  const [detailedKey, setDetailedKey] = useState<string | null>(null);
+  const wantsOriginal = zoom > 1 || (!!media && detailedKey === media.accessKey);
   const imgSrc = media ? (wantsOriginal ? api.mediaOriginalUrl(media.accessKey) : api.mediaNormalizedUrl(media.accessKey)) : undefined;
 
   // ---- Initial media load: ?media=<key> (from mosaic/map/persons) > last viewed > random. ----
@@ -269,8 +273,34 @@ function ViewerPageInner() {
     img.classList.add("zooming");
   }
 
+  useEffect(() => {
+    const dimension = media?.original?.dimension;
+    if (!media || !dimension || detailedKey === media.accessKey) return;
+    const shown = Math.max(imageRect.width, imageRect.height) * window.devicePixelRatio;
+    if (Math.min(shown, Math.max(dimension.width, dimension.height)) <= NORMALIZED_SIDE * 1.15) return;
+    const key = media.accessKey;
+    let left = false;
+    const timer = setTimeout(() => {
+      const image = new Image();
+      image.src = api.mediaOriginalUrl(key);
+      image.decode().then(
+        () => !left && setDetailedKey(key),
+        () => {} // a format the browser cannot show : the normalized image stays
+      );
+    }, 350);
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, [api, media, detailedKey, imageRect.width, imageRect.height]);
+
+  const loadedKeyRef = useRef<string | null>(null);
   function handleImgLoad() {
     recompute();
+    // the original taking the place of the normalized image : the slow zoom of the slideshow goes on
+    const sameMedia = loadedKeyRef.current === mediaRef.current?.accessKey;
+    loadedKeyRef.current = mediaRef.current?.accessKey ?? null;
+    if (sameMedia && slideshowPlayingRef.current && imgRef.current?.classList.contains("zooming")) return;
     const cont = containerRef.current;
     if (cont) cont.style.setProperty("--viewer-zoom-duration", `${slideshowSecsRef.current}s`);
     if (slideshowPlayingRef.current) restartKenBurns();
@@ -307,8 +337,6 @@ function ViewerPageInner() {
 
   useEffect(() => {
     function onFsChange() {
-      const cont = containerRef.current;
-      setIsFullscreen(!!(document.fullscreenElement && cont && document.fullscreenElement === cont));
       setZoom(1);
       setPanX(0);
       setPanY(0);

@@ -287,7 +287,6 @@ export function Viewer({ accessKey }: { accessKey: string }) {
           next={drawing ? undefined : slide(after)}
           overlay={overlay}
           drift={playing ? seconds + 0.5 : undefined}
-          original={fullscreen && !playing}
           frozen={drawing}
           onMove={move}
           onTap={() => (narrow && infoShown ? setInfo(false) : playing ? stopPlaying() : setChrome((shown) => !shown))}

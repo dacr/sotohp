@@ -37,3 +37,11 @@ export function zoomAt(zoom: Zoom, factor: number, point: { x: number; y: number
   const ratio = scale / zoom.scale;
   return { scale, x: point.x - (point.x - zoom.x) * ratio, y: point.y - (point.y - zoom.y) * ratio };
 }
+
+/**
+ * Whether a reduced image looks soft on `shown` device pixels while the original has more to show, all of them longest
+ * sides. A small stretch is not seen, and does not deserve a file of ten megabytes.
+ */
+export function lacksDetail(shown: number, reduced: number, original: number): boolean {
+  return reduced > 0 && shown > reduced * 1.15 && original > reduced * 1.15;
+}

@@ -5,7 +5,7 @@ import type { BoundingBox, Media } from "../lib/api-client";
 import { displayRotationDegrees } from "../lib/orientation";
 import { useApi } from "../lib/session";
 import { openedSize } from "./source";
-import { bounded, fit, NO_ZOOM, zoomAt, type Size, type Zoom } from "./zoom";
+import { bounded, fit, lacksDetail, NO_ZOOM, zoomAt, type Size, type Zoom } from "./zoom";
 
 export interface StageHandle {
   zoomBy: (factor: number) => void;
@@ -33,8 +33,6 @@ interface StageProps {
   overlay?: ReactNode;
   /** the seconds of the slow movement of a slideshow */
   drift?: number;
-  /** the original file, once zoomed or in full screen */
-  original?: boolean;
   /** nothing but the overlay takes the pointer */
   frozen?: boolean;
   onMove: (step: 1 | -1) => void;
@@ -46,10 +44,28 @@ interface StageProps {
 
 const SLIDE_GAP = 24;
 const SLIDE_TIME = 240;
-// decoding more than that is beyond what phones accept for an image
-const MAX_ORIGINAL_PIXELS = 60_000_000;
+// decoding more than that is beyond what phones accept for an image ; computers can do with the large panoramas
+const maxOriginalPixels = () => (window.matchMedia("(pointer: fine)").matches ? 120_000_000 : 60_000_000);
+// a photo only passed by does not need its original
+const DETAIL_DELAY = 350;
+const AT_REST = 300;
 
-export const Stage = forwardRef<StageHandle, StageProps>(function Stage({ previous, current, next, overlay, drift, original, frozen, onMove, onTap, onDismiss, onSwipeUp, onZoomed }, ref) {
+const landings = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+/**
+ * While it moves, the photo is a drawing carried by the graphics card : smooth, but a drawing made before the zoom is
+ * only enlarged by it. Once at rest it is drawn again at its new size, with all the details of the file.
+ */
+function carry(box: HTMLElement) {
+  box.style.willChange = "transform";
+  clearTimeout(landings.get(box));
+  landings.set(
+    box,
+    setTimeout(() => (box.style.willChange = ""), AT_REST)
+  );
+}
+
+export const Stage = forwardRef<StageHandle, StageProps>(function Stage({ previous, current, next, overlay, drift, frozen, onMove, onTap, onDismiss, onSwipeUp, onZoomed }, ref) {
   const stage = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<Size>({ width: window.innerWidth, height: window.innerHeight });
@@ -75,6 +91,7 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage({ previo
     zoom.current = to;
     const box = track.current?.querySelector<HTMLElement>(".slide.current .photo-box");
     if (box) {
+      carry(box);
       box.style.transition = smooth ? "transform 200ms cubic-bezier(.2,.7,.2,1)" : "none";
       box.style.transform = to === NO_ZOOM ? "" : `translate(${to.x}px, ${to.y}px) scale(${to.scale})`;
       box.style.setProperty("--unzoom", String(1 / to.scale));
@@ -148,6 +165,7 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage({ previo
       const element = box();
       if (!element) return;
       const share = Math.min(1, Math.max(0, y) / viewNow.current.height);
+      carry(element);
       element.style.transition = smooth ? "transform 200ms cubic-bezier(.2,.7,.2,1)" : "none";
       element.style.transform = y ? `translate(${x}px, ${y}px) scale(${1 - share * 0.5})` : "";
       stage.current!.style.setProperty("--fade", String(1 - share * 1.6));
@@ -330,7 +348,7 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage({ previo
       <div ref={track} className="stage-track">
         {slides.map(({ slide, place }) => (
           <div key={idOf(slide)} className={`slide ${place === 0 ? "current" : ""}`} aria-hidden={place !== 0} style={{ transform: place ? `translateX(calc(${place * 100}% + ${place * SLIDE_GAP}px))` : undefined }}>
-            <PhotoSlide slide={slide} view={view} active={place === 0} original={place === 0 && (zoomed || !!original)} drift={place === 0 ? drift : undefined} overlay={place === 0 ? overlay : undefined} onSize={place === 0 ? measurePhoto : undefined} />
+            <PhotoSlide slide={slide} view={view} active={place === 0} zoomed={place === 0 && zoomed} drift={place === 0 ? drift : undefined} overlay={place === 0 ? overlay : undefined} onSize={place === 0 ? measurePhoto : undefined} />
           </div>
         ))}
       </div>
@@ -343,13 +361,16 @@ function settle(zoom: Zoom, photo: Size, view: Size): Zoom {
   return next.scale <= 1.01 ? NO_ZOOM : next;
 }
 
-/** One photo, as large as the window lets it be : its miniature, then a sharp image, then the original when zoomed. */
-function PhotoSlide({ slide, view, active, original, drift, overlay, onSize }: { slide: Slide; view: Size; active: boolean; original: boolean; drift?: number; overlay?: ReactNode; onSize?: (size: Size) => void }) {
+/** One photo, as large as the window lets it be : its miniature, the reduced image, then the original when more pixels are needed. */
+function PhotoSlide({ slide, view, active, zoomed, drift, overlay, onSize }: { slide: Slide; view: Size; active: boolean; zoomed: boolean; drift?: number; overlay?: ReactNode; onSize?: (size: Size) => void }) {
   const api = useApi();
   const [natural, setNatural] = useState<Size | null>(() => (openedSize?.accessKey === slide.accessKey ? openedSize : null));
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [originalLoaded, setOriginalLoaded] = useState(false);
+  /** the longest side of the reduced image, in pixels */
+  const [reduced, setReduced] = useState(0);
+  const [detailed, setDetailed] = useState(false);
   const [neighbour, setNeighbour] = useState(active);
   // the neighbours come after the photo shown
   useEffect(() => {
@@ -377,7 +398,15 @@ function PhotoSlide({ slide, view, active, original, drift, overlay, onSize }: {
   const frame = turned ? { width: size.height, height: size.width } : size;
   const frameStyle = { width: frame.width, height: frame.height, transform: `translate(-50%, -50%)${rotation ? ` rotate(${rotation}deg)` : ""}` };
   const style = crop ? { width: `${100 / crop.width}%`, height: `${100 / crop.height}%`, left: `${(-100 * crop.x) / crop.width}%`, top: `${(-100 * crop.y) / crop.height}%` } : undefined;
-  const showOriginal = original && pixels > 0 && pixels <= MAX_ORIGINAL_PIXELS;
+  // on a big or dense screen the reduced image falls short even without any zoom
+  const shown = Math.max(frame.width / (crop?.width ?? 1), frame.height / (crop?.height ?? 1)) * window.devicePixelRatio;
+  const short = active && !!dimension && lacksDetail(shown, reduced, Math.max(dimension.width, dimension.height));
+  useEffect(() => {
+    if (!short) return setDetailed(false);
+    const timer = setTimeout(() => setDetailed(true), DETAIL_DELAY);
+    return () => clearTimeout(timer);
+  }, [short]);
+  const showOriginal = (zoomed || detailed) && pixels > 0 && pixels <= maxOriginalPixels();
   const measured = (element: HTMLImageElement) => element.naturalWidth > 0 && setNatural((old) => (old && Math.abs(old.width / old.height - element.naturalWidth / element.naturalHeight) < 0.003 ? old : { width: element.naturalWidth, height: element.naturalHeight }));
 
   return (
@@ -394,6 +423,7 @@ function PhotoSlide({ slide, view, active, original, drift, overlay, onSize }: {
           decoding="async"
           onLoad={(event) => {
             measured(event.currentTarget);
+            setReduced(Math.max(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight));
             setLoaded(true);
           }}
           onError={() => setFailed(true)}
