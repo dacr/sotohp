@@ -1,8 +1,9 @@
 # The web app
 
-The interface for every device, in `web-app/`, served at `/app/`. The classic interface stays at `/`, both share the
-API, the write lock (PIN code) and the login. Each one has a link to the other (the classic one's header, the web app's
-settings).
+The interface for every device, in `web-app/`, served at `/`. The classic interface is at `/old/`, both share the API, the
+write lock (PIN code) and the login. Each one has a link to the other (the classic one's header, the web app's settings).
+The bookmarks of the classic interface from the time it was at `/` open the same thing in the web app
+(`src/lib/classic-links.ts`), the former `/app/` addresses are redirected.
 
 ## Layout
 
@@ -27,6 +28,8 @@ settings).
   icon, no count ; the details name the portfolios).
 - **Viewer** : swipe, pinch, double tap, wheel ; pulled up for the details, down to close. Star, rotate, faces (confirm,
   name, draw a missing one, delete), edit, portfolio, similar photos, covers, download, slideshow, keyboard.
+- Sharpness : the normalized image (1920 px) as long as it has enough pixels for the screen, the original once zoomed, or
+  without any zoom on a big or dense screen when the photo stays in sight for a moment. The same in the classic interface.
 - **Search**, **Similar photos**, **Map**, **Persons** (with the faces to confirm), **Bags**, **Portfolios** (crop,
   erahs publication), **Clusters**, **Settings** (synchronization, operations, stores, owners, PIN code).
 - The back button or gesture closes what is open (sheet, selection, slideshow, photo) before leaving a screen.
@@ -42,6 +45,8 @@ settings).
 - `GET /api/faces?inferred=true` : only the faces waiting for a confirmation.
 - Server events refresh what they concern ; the connection is closed when the page is hidden for a minute, everything is
   read again after a real gap.
-- Service worker (scope `/app/`) : keeps the application itself, not the photos ; adds the token to the image requests
+- A zoomed photo must not keep `will-change: transform` at rest : the browser would enlarge the drawing made before the zoom
+  instead of drawing the file again (`carry` in `viewer/Stage.tsx`).
+- Service worker (scope `/`, the classic interface has its own under `/old/`) : keeps the application itself, not the photos ; adds the token to the image requests
   when a login is needed.
 - The places of the scroll are kept with the tab, the choices (sizes, slideshow, faces shown...) on the device.

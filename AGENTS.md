@@ -9,8 +9,8 @@
 - **Architecture:** 
   - **Backend:** Modular Scala 3 application using ZIO 2 and Tapir.
   - **Frontend:** two web UIs over the same REST API + a Server-Sent Events bus for live updates, both served by the API:
-    - `web-app/` (at `/app/`): the interface for every device (phone, tablet, desktop, big displays), Vite + React.
-    - `frontend-user-interface/` (at `/`): the classic one, for desktop browsers, Next.js (App Router, static export). Kept working as it is.
+    - `web-app/` (at `/`): the interface for every device (phone, tablet, desktop, big displays), Vite + React.
+    - `frontend-user-interface/` (at `/old/`): the classic one, for desktop browsers, Next.js (App Router, static export). Kept working as it is.
   - **Security:** Role-Based Access Control (RBAC) via JWT and Keycloak.
   - **Storage:** Local file system (originals), LMDB (metadata/cache), Elasticsearch/Opensearch (search).
 
@@ -32,7 +32,7 @@
   - `search`: Elasticsearch integration.
   - `service`: Business logic and data access (LMDB).
 - `user-interfaces/`: Application entry points:
-  - `api`: REST API server (Tapir/ZIO-HTTP). **Contains Security Logic.** Also hosts `EventBusService` (SSE pub/sub — see `ApiApp.scala`'s `/api/system/events` endpoint) and serves both web UIs (`htmlStaticAssets` in `ApiApp.scala`: `<ui directory>/app` at `/app/`, the rest at `/`).
+  - `api`: REST API server (Tapir/ZIO-HTTP). **Contains Security Logic.** Also hosts `EventBusService` (SSE pub/sub — see `ApiApp.scala`'s `/api/system/events` endpoint) and serves both web UIs (`htmlStaticAssets` in `ApiApp.scala`: `<ui directory>/old` at `/old/`, the rest at `/` ; the former `/app/` addresses are redirected).
   - `cli`: Command-line tools.
 - `web-app/`: the web app's source, see its [spec](docs/web-app.md).
   - `src/screens/`: one file per screen, `src/viewer/`: the photo viewer, `src/ui/`: shared pieces, `src/lib/`: API client, router, session, timeline store, live updates.
@@ -66,12 +66,13 @@
 ### 2. Frontend
 #### Web app (`web-app/`)
 - New features go there. Every screen must work with a finger and with a mouse, from 320 px wide to very big displays, in light and dark: try it at several sizes.
-- **Run:** `npm run dev` in `web-app` forwards the API calls to `SOTOHP_URL` (default `http://127.0.0.1:8080`: on lanfeust that is the real collection). `npm test` for the unit tests, `make ui-web-app` to build it into `frontend-user-interface-dist/app`.
+- **Run:** `npm run dev` in `web-app` forwards the API calls to `SOTOHP_URL` (default `http://127.0.0.1:8080`: on lanfeust that is the real collection). `npm test` for the unit tests, `make ui-web-app` to build it into `frontend-user-interface-dist`.
 - **Events:** `queriesOf` in `src/lib/live.tsx` says what each server event refreshes: extend it with a new entity type.
 - **After a change of `package-lock.json`**, update `npmDepsHash` of `webApp` in `flake.nix` (`nix build .#web-app` prints it).
 
 #### Classic interface (`frontend-user-interface/`, Next.js/React)
 - **Structure:** App Router pages under `app/` (one route per tab), shared UI in `components/`, data-fetching hooks in `hooks/` (mostly thin `@tanstack/react-query` wrappers), and cross-cutting singletons in `lib/` (`api-client.ts`, `keycloak-auth.tsx`, `sse.ts`/`live-events.tsx`).
+- **Address:** served under `/old` (`lib/base-path.ts`): Next adds it to its links and routes, a plain `<a>` or `<img>` needs `BASE_PATH`.
 - **Static export:** `next.config.ts` sets `output: 'export'` — there is no Node server in the deployment; the Scala API serves the exported files. Don't introduce anything that needs a Next.js server runtime (route handlers, middleware, ISR).
 - **Auth:** `keycloak-js` via `AuthProvider`/`useAuth()` in `lib/keycloak-auth.tsx`. `useAuth().api` is the typed `ApiClient`.
 - **Live updates:** `lib/live-events.tsx`'s `LiveEventsProvider` subscribes once to `/api/system/events` (SSE) and invalidates the relevant React Query cache entries per event — see its `queryKeysForEvent` table. Extend that table when adding a new entity type, both here and in the backend's `ApiEvent` publish calls.

@@ -3,19 +3,19 @@
   "short_name": "sotohp",
   "description": "Browse, annotate and search your photos",
   "id": "/app/",
-  "start_url": "/app/",
-  "scope": "/app/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#4b1d5e",
   "theme_color": "#4b1d5e",
   "icons": [
-    { "src": "/app/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/app/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Search", "url": "/app/search" },
-    { "name": "Map", "url": "/app/map" },
-    { "name": "Portfolios", "url": "/app/portfolios" }
+    { "name": "Search", "url": "/search" },
+    { "name": "Map", "url": "/map" },
+    { "name": "Portfolios", "url": "/portfolios" }
   ]
 }

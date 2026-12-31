@@ -5,7 +5,6 @@ import Keycloak from "keycloak-js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiClient } from "./api-client";
 import { TimelineStore } from "./timeline-store";
-import { href } from "./router";
 
 export interface Session {
   api: ApiClient;
@@ -39,7 +38,9 @@ async function registerWorker(getToken: () => string | undefined, authEnabled: b
     if (event.data?.type === "REQUEST_TOKEN") pushToken(event.source as ServiceWorker, getToken());
   });
   try {
-    await container.register(href("/service-worker.js") + (authEnabled ? "?auth=1" : ""), { scope: href("/") });
+    // left by the app when it was under /app
+    for (const former of await container.getRegistrations()) if (new URL(former.scope).pathname === "/app/") await former.unregister();
+    await container.register("/service-worker.js" + (authEnabled ? "?auth=1" : ""), { scope: "/" });
     if (!authEnabled) return;
     // the first images must already carry the token : wait for the worker to control this page, but not forever
     const deadline = Date.now() + 2000;
@@ -66,7 +67,7 @@ async function start(setError: (message: string) => void): Promise<Session | nul
   const redirectUri = window.location.href;
   const authenticated = await keycloak.init({
     onLoad: "check-sso",
-    silentCheckSsoRedirectUri: window.location.origin + href("/silent-check-sso.html"),
+    silentCheckSsoRedirectUri: window.location.origin + "/silent-check-sso.html",
     checkLoginIframe: false,
     responseMode: "query",
     redirectUri,
@@ -93,7 +94,7 @@ async function start(setError: (message: string) => void): Promise<Session | nul
     timeline: new TimelineStore(api),
     authEnabled: true,
     username: keycloak.tokenParsed?.preferred_username || "",
-    logout: () => void keycloak.logout({ redirectUri: window.location.origin + href("/") }),
+    logout: () => void keycloak.logout({ redirectUri: window.location.origin + "/" }),
     getToken,
   };
 }

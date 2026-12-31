@@ -2,7 +2,6 @@ import { memo, useEffect, useState, type CSSProperties } from "react";
 import type { Media } from "../lib/api-client";
 import { bagTitle, mediaDate } from "../lib/format";
 import { displayRotationDegrees } from "../lib/orientation";
-import { href } from "../lib/router";
 import { useApi } from "../lib/session";
 import { Icon } from "./icons";
 import { whenStill } from "./still";
@@ -52,7 +51,7 @@ export const PhotoTile = memo(function PhotoTile({ media, index, size, x, y, hei
   return (
     <a
       className={`tile ${selected ? "selected" : ""} ${highlighted ? "highlighted" : ""}`}
-      href={href(`/photo/${media.accessKey}`)}
+      href={`/photo/${media.accessKey}`}
       data-index={index}
       style={{ transform: `translate(${x}px, ${y}px)`, width: size, height }}
       aria-label={label}

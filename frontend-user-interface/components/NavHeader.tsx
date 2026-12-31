@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { BASE_PATH } from "../lib/base-path";
 import { useAuth } from "../lib/keycloak-auth";
 import { SyncStatusPill } from "./SyncStatusPill";
 import { WriteLockControl } from "./WriteLockControl";
@@ -111,7 +112,7 @@ export function NavHeader() {
   return (
     <header>
       <h1>
-        <img src="/favicon.svg" alt="" width={20} height={20} />
+        <img src={`${BASE_PATH}/favicon.svg`} alt="" width={20} height={20} />
         Sotohp
       </h1>
       <SyncStatusPill />
@@ -122,7 +123,7 @@ export function NavHeader() {
           </Link>
         ))}
         {/* another application, not a route of this one */}
-        <a href="/app/" title="The interface for every device, phones and tablets included">
+        <a href="/" title="The interface for every device, phones and tablets included">
           New interface
         </a>
         <WriteLockControl />

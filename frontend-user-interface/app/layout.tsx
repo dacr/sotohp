@@ -5,10 +5,11 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import "./globals.css";
 import { AppProviders } from "../lib/providers";
 import { NavHeader } from "../components/NavHeader";
+import { BASE_PATH } from "../lib/base-path";
 
 export const metadata: Metadata = {
   title: "Sotohp",
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: `${BASE_PATH}/favicon.svg` },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -10,6 +10,7 @@
 // re-push, insecure-origin fallback) rather than "simplifying" it.
 import Keycloak from "keycloak-js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { BASE_PATH } from "./base-path";
 import { ApiClient } from "./api-client";
 
 interface AuthContextValue {
@@ -71,7 +72,7 @@ async function pushTokenToServiceWorker(getToken: () => string | undefined) {
 function registerServiceWorker(getToken: () => string | undefined) {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
   navigator.serviceWorker
-    .register("/service-worker.js", { scope: "/" })
+    .register(`${BASE_PATH}/service-worker.js`, { scope: `${BASE_PATH}/` })
     .then((reg) => {
       // First-install race: the SW activates and calls clients.claim(), but
       // navigator.serviceWorker.controller isn't always updated on the registering page
@@ -95,7 +96,9 @@ async function unregisterServiceWorker() {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
   try {
     const regs = await navigator.serviceWorker.getRegistrations();
-    await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+    // its own only : the web app has one too, at the root
+    const own = regs.filter((r) => new URL(r.scope).pathname === `${BASE_PATH}/`);
+    await Promise.all(own.map((r) => r.unregister().catch(() => {})));
   } catch {
     /* best-effort */
   }
@@ -138,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const authenticated = await keycloak.init({
           onLoad: "check-sso",
-          silentCheckSsoRedirectUri: window.location.origin + "/silent-check-sso.html",
+          silentCheckSsoRedirectUri: `${window.location.origin}${BASE_PATH}/silent-check-sso.html`,
           checkLoginIframe: false,
           responseMode: "query",
           redirectUri,

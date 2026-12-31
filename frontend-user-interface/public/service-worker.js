@@ -1,4 +1,4 @@
-// Scope: `/` (served from /service-worker.js so default scope covers /api/*).
+// Scope: `/old/`, the pages of this interface : their requests to /api/* come through here, whatever the scope.
 // Purpose: inject the Authorization header onto image content fetches so the
 // bearer token never appears in URLs (no leak into access logs, history, etc.).
 let authToken = null;

@@ -1,11 +1,10 @@
-// The router : paths under /app, and overlays (sheets, dialogs, the photo viewer's panels) that the back button or
+// The router : paths, and overlays (sheets, dialogs, the photo viewer's panels) that the back button or
 // gesture of a phone closes, as a native application does, instead of leaving the screen behind them.
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
-
-const BASE = "/app";
+import { fromClassic } from "./classic-links";
 
 export interface Route {
-  /** without the /app prefix nor a trailing slash : "/", "/bags", "/photo/<key>" */
+  /** without a trailing slash : "/", "/bags", "/photo/<key>" */
   path: string;
   query: URLSearchParams;
   /** path and query, what identifies the screen */
@@ -20,10 +19,13 @@ interface HistoryState {
 }
 
 function parse(): Route {
-  const raw = window.location.pathname;
-  const path = (raw.startsWith(BASE) ? raw.slice(BASE.length) : raw).replace(/\/+$/, "") || "/";
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
   return { path, query: new URLSearchParams(window.location.search), url: path + window.location.search };
 }
+
+// a bookmark of the classic interface, from the time it was at the root
+const moved = fromClassic(window.location.pathname, new URLSearchParams(window.location.search));
+if (moved) window.history.replaceState(window.history.state, "", moved);
 
 let current = parse();
 const listeners = new Set<() => void>();
@@ -62,14 +64,10 @@ function afterPendingBacks(run: () => void) {
   else run();
 }
 
-export function href(to: string): string {
-  return to === "/" ? `${BASE}/` : BASE + to;
-}
-
 /** Another photo in the viewer : the address follows, what is open stays open and the history does not grow. */
 export function replacePath(to: string) {
   afterPendingBacks(() => {
-    window.history.replaceState(window.history.state, "", href(to));
+    window.history.replaceState(window.history.state, "", to);
     refresh();
   });
 }
@@ -85,7 +83,7 @@ export function navigate(to: string, options: { replace?: boolean } = {}) {
   afterPendingBacks(() => {
     const replace = options.replace || open.length > 0;
     const state: HistoryState = { inside: replace ? historyState().inside || open.length > 0 : true };
-    window.history[replace ? "replaceState" : "pushState"](state, "", href(to));
+    window.history[replace ? "replaceState" : "pushState"](state, "", to);
     refresh();
   });
 }
@@ -164,7 +162,7 @@ export function replaceQuery(changes: Record<string, string | undefined>) {
   }
   const text = query.toString();
   afterPendingBacks(() => {
-    window.history.replaceState(window.history.state, "", href(current.path) + (text ? `?${text}` : ""));
+    window.history.replaceState(window.history.state, "", current.path + (text ? `?${text}` : ""));
     refresh();
   });
 }
@@ -177,7 +175,7 @@ export function Link({ to, onClick, ...rest }: { to: string } & Omit<AnchorHTMLA
   return (
     <a
       {...rest}
-      href={href(to)}
+      href={to}
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented || !isPlainClick(event)) return;

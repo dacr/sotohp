@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { BASE_PATH } from "./lib/base-path";
 
 // Static export: the Scala/Tapir API serves this UI as plain files from one process (see
 // user-interfaces/api ApiApp.scala `htmlStaticAssets`) — no Node runtime in the deployment.
@@ -6,6 +7,7 @@ import type { NextConfig } from "next";
 // component runtime buys nothing.
 const nextConfig: NextConfig = {
   output: "export",
+  basePath: BASE_PATH,
   images: {
     unoptimized: true, // no Image Optimization server available in a static export
   },

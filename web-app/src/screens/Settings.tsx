@@ -622,7 +622,7 @@ function ThisDevice() {
           ))}
         </dl>
       </details>
-      <a className="button" href="/">
+      <a className="button" href="/old/">
         <Icon name="computer" size={18} /> Open the classic interface
       </a>
     </Section>

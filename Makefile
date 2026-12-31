@@ -202,8 +202,8 @@ publish: ui
 # -----------------------------------------------------------------------------
 # Frontend UI build
 # Two interfaces, built/copied into frontend-user-interface-dist which is served by the API :
-#   web-app                  the one for every device, from phones to big displays, at /app/
-#   frontend-user-interface  the classic one, for desktop browsers, at the root path /
+#   web-app                  the one for every device, from phones to big displays, at the root path /
+#   frontend-user-interface  the classic one, for desktop browsers, at /old/
 # -----------------------------------------------------------------------------
 
 UI_SRC := frontend-user-interface
@@ -213,29 +213,29 @@ UI_DIST := frontend-user-interface-dist
 .PHONY: ui ui-classic ui-web-app ui-openapi ui-clean
 
 ui: ui-classic ui-web-app
-	@echo "[UI] Done. Serve at http://127.0.0.1:8080/app/ and http://127.0.0.1:8080/ (after 'make api')"
+	@echo "[UI] Done. Serve at http://127.0.0.1:8080/ and http://127.0.0.1:8080/old/ (after 'make api')"
 
 # The UI is a Next.js app (static export, output: 'export' — see next.config.ts): `npm run build`
 # regenerates lib/api-types.ts from the OpenAPI spec (prebuild hook) and emits plain HTML/JS/CSS
-# into $(UI_SRC)/out, which is then copied verbatim into $(UI_DIST) for the API to serve.
+# into $(UI_SRC)/out, which is then copied verbatim into $(UI_DIST)/old for the API to serve.
 ui-classic: ui-openapi
 	@echo "[UI] Building Next.js static export"
 	(cd $(UI_SRC) && npm ci --silent || npm install --silent)
 	(cd $(UI_SRC) && npm run build)
-	@echo "[UI] Copying into $(UI_DIST)"
+	@echo "[UI] Copying into $(UI_DIST)/old"
+	rm -rf $(UI_DIST)/old
 	mkdir -p $(UI_DIST)
-	find $(UI_DIST) -mindepth 1 -maxdepth 1 ! -name app -exec rm -rf {} +
-	cp -r $(UI_SRC)/out/. $(UI_DIST)/
+	cp -r $(UI_SRC)/out $(UI_DIST)/old
 
 # The web app (Vite, see web-app/vite.config.ts), `npm run build` generates its API types too.
 ui-web-app: ui-openapi
 	@echo "[UI] Building the web app"
 	(cd $(WEB_APP_SRC) && npm ci --silent || npm install --silent)
 	(cd $(WEB_APP_SRC) && npm run build)
-	@echo "[UI] Copying into $(UI_DIST)/app"
-	rm -rf $(UI_DIST)/app
+	@echo "[UI] Copying into $(UI_DIST)"
 	mkdir -p $(UI_DIST)
-	cp -r $(WEB_APP_SRC)/dist $(UI_DIST)/app
+	find $(UI_DIST) -mindepth 1 -maxdepth 1 ! -name old -exec rm -rf {} +
+	cp -r $(WEB_APP_SRC)/dist/. $(UI_DIST)/
 
 ui-openapi: openapi-spec
 	@echo "[UI] OpenAPI spec generated (docs/sotohp-api-docs.json)"

@@ -51,9 +51,9 @@ Once again this project has first started as just [a "small" script][photosc], f
 ## User interfaces
 
 Two web user interfaces, with behind the scene the same REST API :
-- the **web app**, at `/app/` : for phones, tablets, desktops and big displays, by touch, mouse or keyboard.
+- the **web app**, at `/` : for phones, tablets, desktops and big displays, by touch, mouse or keyboard.
   Add it to the home screen of a phone to use it as an application,
-- the **classic interface**, at `/` : for desktop browsers, shown below.
+- the **classic interface**, at `/old/` : for desktop browsers, shown below.
 
 ### The viewer
 ![](docs/screenshots/10-viewer.png)

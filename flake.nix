@@ -97,7 +97,7 @@
       };
 
       # ---------------------------------------------------------------------------------------------
-      # The classic web user interface, a Next.js static export served by the API at /
+      # The classic web user interface, a Next.js static export served by the API at /old/
       ui = stable.buildNpmPackage {
         pname = "sotohp-ui";
         inherit version;
@@ -122,7 +122,7 @@
         '';
       };
 
-      # The web app, for every device, served by the API at /app/
+      # The web app, for every device, served by the API at /
       webApp = stable.buildNpmPackage {
         pname = "sotohp-web-app";
         inherit version;
@@ -155,8 +155,8 @@
         installPhase = ''
           install -Dm644 ${api}/sotohp-api.jar $out/share/sotohp/sotohp-api.jar
           # copied : the API only serves the files really inside its folder, not links leaving it
-          cp -r --no-preserve=mode ${ui} $out/share/sotohp/ui
-          cp -r --no-preserve=mode ${webApp} $out/share/sotohp/ui/app
+          cp -r --no-preserve=mode ${webApp} $out/share/sotohp/ui
+          cp -r --no-preserve=mode ${ui} $out/share/sotohp/ui/old
           # magick : the photos formats java cannot read (HEIC...)
           makeWrapper ${jdk}/bin/java $out/bin/sotohp \
             --add-flags "${lib.concatStringsSep " " jvmOptions}" \

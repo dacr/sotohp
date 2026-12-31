@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { analysisPercent, processingPercent, syncLabel, syncTone, syncTooltip } from "../lib/sync-status";
 import { useSync } from "../lib/data";
-import { href, isPlainClick, navigate, useLiveRoute } from "../lib/router";
+import { isPlainClick, navigate, useLiveRoute } from "../lib/router";
 import { useSession } from "../lib/session";
 import { Icon, type IconName } from "./icons";
 import { askPin, until, useLockAgain, useWriteLock } from "./Unlock";
@@ -66,7 +66,7 @@ export function Shell({ screenUrl, children }: { screenUrl: string; children: Re
       <a
         key={destination.to}
         className={className}
-        href={href(goal)}
+        href={goal}
         aria-current={active ? "page" : undefined}
         onClick={(event) => {
           if (!isPlainClick(event)) return;
@@ -88,8 +88,8 @@ export function Shell({ screenUrl, children }: { screenUrl: string; children: Re
   return (
     <div className="shell">
       <nav className="nav" aria-label="Sections">
-        <a className="brand" href={href("/")} onClick={(event) => isPlainClick(event) && (event.preventDefault(), navigate("/"))}>
-          <img src={href("/favicon.svg")} alt="" width={36} height={36} />
+        <a className="brand" href="/" onClick={(event) => isPlainClick(event) && (event.preventDefault(), navigate("/"))}>
+          <img src="/favicon.svg" alt="" width={36} height={36} />
           <span>sotohp</span>
         </a>
         <div className="nav-items">
@@ -127,7 +127,7 @@ export function SyncStatus() {
   return (
     <a
       className="status-pill"
-      href={href("/settings")}
+      href="/settings"
       title={unreachable ? "The server does not answer, asked again every 15 seconds" : syncTooltip(status!, now)}
       onClick={(event) => isPlainClick(event) && (event.preventDefault(), navigate("/settings"))}
     >
@@ -174,7 +174,7 @@ export function TopBar({ title, documentTitle, subtitle, back, actions, children
     <header className={`top-bar ${className ?? ""}`}>
       <div className="top-bar-line">
         {back && (
-          <a className="icon-button" aria-label="Back" title="Back" href={href(back)} onClick={(event) => isPlainClick(event) && (event.preventDefault(), navigate(back))}>
+          <a className="icon-button" aria-label="Back" title="Back" href={back} onClick={(event) => isPlainClick(event) && (event.preventDefault(), navigate(back))}>
             <Icon name="back" />
           </a>
         )}

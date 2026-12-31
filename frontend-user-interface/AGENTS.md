@@ -47,8 +47,8 @@ middleware, server actions, ISR). Everything is client-rendered.
 ## Build
 
 - `npm run dev` for local development; `make ui` (from the repo root) regenerates OpenAPI types,
-  runs `next build`, and copies the static export into `../frontend-user-interface-dist/`, which
-  the API serves from `/`.
+  runs `next build`, and copies the static export into `../frontend-user-interface-dist/old/`, which
+  the API serves from `/old/` (`lib/base-path.ts`).
 - No automated tests exist for this frontend — verify changes by clicking through the affected
   tab in a browser (or via the Chrome DevTools MCP tools, if available) after `make api` + `make
   ui`.

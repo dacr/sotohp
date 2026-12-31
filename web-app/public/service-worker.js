@@ -1,10 +1,12 @@
-// The service worker of the web app, for the pages under /app only.
+// The service worker of the web app, for every page of the site but the ones of the others (OTHERS).
 //  - the shell of the app (its page and its hashed assets) is kept, so that it opens at once and tells what happens
 //    when the server cannot be reached ;
 //  - with authentication, the bearer token is added to the image requests, which cannot carry it by themselves.
 // The photos themselves are never stored here : the browser's own cache has them, for as long as the server says.
-const SHELL = "sotohp-shell-1";
-const PAGE = "/app/";
+const SHELL = "sotohp-shell-2";
+const PAGE = "/";
+// the classic interface, the API and its documentation, the former address of the web app (the server redirects it)
+const OTHERS = /^\/(old|api|docs|app)(\/|$)/;
 
 // registered as service-worker.js?auth=1 when an authentication is needed : known again each time the browser starts it
 const AUTH = new URL(self.location.href).searchParams.has("auth");
@@ -52,7 +54,7 @@ async function keepPage(response) {
   const cache = await caches.open(SHELL);
   const [before, now] = await Promise.all([cache.match(PAGE).then((kept) => kept?.text()), response.clone().text()]);
   if (before === now) return;
-  if (before) for (const request of await cache.keys()) if (request.url.includes("/app/assets/")) await cache.delete(request);
+  if (before) for (const request of await cache.keys()) if (new URL(request.url).pathname.startsWith("/assets/")) await cache.delete(request);
   await cache.put(PAGE, response);
 }
 
@@ -83,6 +85,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   if (AUTH && isImage(url.pathname)) event.respondWith(image(event.request));
-  else if (event.request.mode === "navigate" && url.pathname.startsWith("/app")) event.respondWith(page(event.request));
-  else if (url.pathname.startsWith("/app/assets/")) event.respondWith(asset(event.request));
+  else if (event.request.mode === "navigate" && !OTHERS.test(url.pathname)) event.respondWith(page(event.request));
+  else if (url.pathname.startsWith("/assets/")) event.respondWith(asset(event.request));
 });

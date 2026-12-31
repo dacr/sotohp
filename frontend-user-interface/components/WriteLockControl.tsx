@@ -5,6 +5,7 @@
 // or by itself when a write is refused, which is then made again once unlocked.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BASE_PATH } from "../lib/base-path";
 import { UnlockRefusedError, type WriteLock } from "../lib/api-client";
 import { useAuth } from "../lib/keycloak-auth";
 import { showError, showSuccess } from "../lib/toast";
@@ -128,7 +129,7 @@ export function WriteLockControl() {
             <p style={{ marginTop: 0 }}>Enter the PIN code to allow modifications from this browser.</p>
             {status.defaultPin && (
               <p style={{ color: "#92400e" }}>
-                The PIN code is still <code>0000</code> : change it in <a href="/settings/#pin">Settings</a> once unlocked.
+                The PIN code is still <code>0000</code> : change it in <a href={`${BASE_PATH}/settings/#pin`}>Settings</a> once unlocked.
               </p>
             )}
             <input

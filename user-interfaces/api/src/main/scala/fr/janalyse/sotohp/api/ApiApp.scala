@@ -2801,19 +2801,17 @@ object ApiApp extends ZIOAppDefault {
     )
   )
 
-  // Two web user interfaces are served : the classic one at the root, described below, and the touch friendly one
-  // (web-app/, a Vite build) under /app, from the directory of the same name inside the classic one's.
+  // Two web user interfaces are served : the web app (web-app/, a Vite build) at the root, and the classic one, described
+  // below, under /old, from the directory of the same name inside the web app's. The web app was under /app at first :
+  // these addresses lead to the new ones.
   //
   // The classic UI is a Next.js static export (`next build` with output: 'export'): a whole directory
   // tree (per-route index.html, hashed _next/ assets, public/ files including
   // service-worker.js) rather than a handful of fixed names. One generic recursive static-file
-  // endpoint rooted at uiBaseDir, using Files' own `defaultFile` SPA fallback (serves root
+  // endpoint rooted at its directory, using Files' own `defaultFile` SPA fallback (serves its
   // index.html — with a normal 200 — for any path that isn't a real exported file) replaces the
-  // old per-path list plus its hand-rolled fallback endpoint. service-worker.js lands at the
-  // export root (it's under public/), so it's served at `/` scope — required for the SW to
-  // intercept `/api/.../content/...` image fetches and inject the Authorization header — with no
-  // special-casing needed. Both HEAD and GET are exposed: Next's <Link> prefetching HEADs a
-  // route before fetching it, which a GET-only endpoint answers with 405.
+  // old per-path list plus its hand-rolled fallback endpoint. Both HEAD and GET are exposed: Next's
+  // <Link> prefetching HEADs a route before fetching it, which a GET-only endpoint answers with 405.
   //
   // Deployed, the UI comes from the nix store, where every file is dated 1970 : tapir's default ETag (modification
   // time and size) stayed the same across deploys for a rebuilt file of unchanged size - Next's hashed names are
@@ -2830,13 +2828,28 @@ object ApiApp extends ZIOAppDefault {
         .fileFilter(segments => !uiMissingFile(base, segments))
       staticFilesServerEndpoints[Task](prefix)(base.toString, options).map(_.widen[ApiEnv])
     }
-    val base   = Path.of(uiBaseDir)
-    val webApp = base.resolve(webAppPrefix)
-    // its own endpoint, before the root's : a route of the web app falls back on its own page, not on the classic one
-    (if (Files.isDirectory(webApp)) assets(webAppPrefix, webApp) else Nil) ++ assets(emptyInput, base)
+    val base    = Path.of(uiBaseDir)
+    val classic = base.resolve(classicPrefix)
+    // its own endpoint, before the root's : a route of the classic UI falls back on its own page, not on the web app's
+    formerWebAppEndpoint.widen[ApiEnv] :: (if (Files.isDirectory(classic)) assets(classicPrefix, classic) else Nil) ++ assets(emptyInput, base)
   }
 
-  val webAppPrefix = "app"
+  val classicPrefix = "old"
+
+  /** The address, now at the root, of what was under /app. */
+  def formerWebAppTarget(segments: List[String], query: sttp.model.QueryParams): String = {
+    // no empty segment : "//name" would be another site
+    val path = segments.filter(_.nonEmpty).map(segment => sttp.model.Uri.PathSegment(segment).encoding(segment)).mkString("/", "/", "")
+    if (query.toSeq.isEmpty) path else s"$path?${query.toString}"
+  }
+
+  val formerWebAppEndpoint: ZServerEndpoint[Any, Any] =
+    endpoint.get
+      .in("app" / paths)
+      .in(queryParams)
+      .out(statusCode(StatusCode.PermanentRedirect))
+      .out(header[String]("Location"))
+      .zServerLogic((segments, query) => ZIO.succeed(formerWebAppTarget(segments, query)))
 
   private val uiFileDigests = new java.util.concurrent.ConcurrentHashMap[String, String]()
 
@@ -2860,12 +2873,12 @@ object ApiApp extends ZIOAppDefault {
       (segments.head == "_next" || segments.last.contains('.')) &&
       !java.nio.file.Files.exists(base.resolve(segments.mkString("/")).normalize())
 
-  /** The hashed assets (Next's `/_next/static/`, the web app's `/app/assets/`) never change : cached for good. The pages and route payloads keep their
+  /** The hashed assets (the web app's `/assets/`, Next's `/old/_next/static/`) never change : cached for good. The pages and route payloads keep their
     * names across builds : always revalidated (against their content ETag). The API answers set their own headers.
     */
   def uiCacheControlFor(path: String): Option[String] =
     if (path.startsWith("/api/") || path.startsWith("/docs")) None
-    else if (path.startsWith("/_next/static/") || path.startsWith(s"/$webAppPrefix/assets/")) Some("public, max-age=31536000, immutable")
+    else if (path.startsWith("/assets/") || path.startsWith(s"/$classicPrefix/_next/static/")) Some("public, max-age=31536000, immutable")
     else Some("no-cache")
 
   /** Browsers kept the files served before `uiCacheControl` existed (no Cache-Control, dated 1970 : heuristically
@@ -2887,7 +2900,7 @@ object ApiApp extends ZIOAppDefault {
         uiCacheControlFor(path) match {
           case Some(value) if response.status.isSuccess || response.status == zio.http.Status.NotModified =>
             // a page, 304 included (no content type then) : a route, not a file
-            val page = !path.startsWith("/_next/") && (path.endsWith(".html") || !path.split('/').lastOption.exists(_.contains('.')))
+            val page = !path.startsWith(s"/$classicPrefix/_next/") && (path.endsWith(".html") || !path.split('/').lastOption.exists(_.contains('.')))
             val withCacheControl = response.addHeader(zio.http.Header.Custom("Cache-Control", value))
             if (!(cacheReset && page)) withCacheControl
             else

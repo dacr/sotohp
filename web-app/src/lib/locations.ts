@@ -15,7 +15,7 @@ export interface PhotoPlace {
 type Row = [accessKey: string, latitude: number, longitude: number, starred: 0 | 1, rotation: number];
 
 const CACHE = "sotohp-locations-1";
-const ENTRY = "/app/locations.json";
+const ENTRY = "/app/locations.json"; // a name in the cache, no address : unchanged since the app was under /app
 const READ_AT = "app.locationsReadAt";
 const FRESH_FOR = 6 * 3600 * 1000;
 
