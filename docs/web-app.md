@@ -27,7 +27,8 @@ The bookmarks of the classic interface from the time it was at `/` open the same
 - Every photo tile, the viewer and the map's card show whether the photo is starred, and whether a portfolio holds it (an
   icon, no count ; the details name the portfolios).
 - **Viewer** : swipe, pinch, double tap, wheel ; pulled up for the details, down to close. Star, rotate, faces (confirm,
-  name, draw a missing one, delete), edit, portfolio, similar photos, covers, download, slideshow, keyboard.
+  name, draw a missing one, delete), edit, portfolio, similar photos, covers, download, slideshow, keyboard. A random photo
+  and the photo's place on the map are one touch away at every width (greyed without a location) ; turning is in the menu.
 - Sharpness : the normalized image (1920 px) as long as it has enough pixels for the screen, the original once zoomed, or
   without any zoom on a big or dense screen when the photo stays in sight for a moment. The same in the classic interface.
 - **Search**, **Similar photos**, **Map**, **Persons** (with the faces to confirm), **Bags**, **Portfolios** (crop,

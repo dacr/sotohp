@@ -2462,6 +2462,12 @@ summary {
     display: none;
   }
 }
+/* the details have them too, and leave little room beside them */
+@media (max-width: 899px) {
+  .viewer.with-info .in-details {
+    display: none;
+  }
+}
 .viewer-bottom {
   bottom: 0;
   justify-content: space-around;

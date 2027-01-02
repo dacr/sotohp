@@ -107,7 +107,8 @@ export function Viewer({ accessKey }: { accessKey: string }) {
   const move = (step: 1 | -1) => {
     if (index + step >= 0 && index + step < length) void goTo(index + step);
   };
-  const random = () => length > 1 && void goTo(Math.floor(Math.random() * length));
+  // any other one
+  const random = () => length > 1 && void goTo((index + 1 + Math.floor(Math.random() * (length - 1))) % length);
 
   useEffect(() => {
     rememberPhoto(accessKey);
@@ -213,6 +214,7 @@ export function Viewer({ accessKey }: { accessKey: string }) {
   const { star, rotate } = useMediaActions();
   const toggleStar = () => media && void attempt(() => star(media, !media.starred), "The star was not changed");
   const turn = (degrees: 90 | -90) => media && void attempt(() => rotate(media, degrees), "The photo was not turned");
+  const showOnMap = () => media?.location && navigate(`/map?media=${accessKey}&lat=${media.location.latitude}&lon=${media.location.longitude}`);
   const download = () => media && void downloadOriginals(api, [media]);
   const useAsOwnerCover = async (photo: Media) => {
     const photoStore = await api.getStore(photo.original.storeId);
@@ -310,12 +312,14 @@ export function Viewer({ accessKey }: { accessKey: string }) {
           <strong>{media ? mediaDate(media) : ""}</strong>
           <span>{about}</span>
         </button>
+        <div className="viewer-actions">
+          <IconButton icon="shuffle" label="Random photo" disabled={length < 2} onClick={random} />
+          <IconButton icon="map" label={media && !media.location ? "No location" : "Show on the map"} disabled={!media?.location} onClick={showOnMap} />
+        </div>
         <div className="viewer-actions wide-only">
           <IconButton icon="star" label={media?.starred ? "Remove the star (S)" : "Star (S)"} filled={media?.starred} className={media?.starred ? "starred" : ""} onClick={toggleStar} />
-          <IconButton icon={inPortfolio ? "inPortfolio" : "addTo"} label={inPortfolio ? "In a portfolio, add to another (P)" : "Add to a portfolio (P)"} className={inPortfolio ? "starred" : ""} onClick={() => setPanel("portfolio")} />
-          <IconButton icon="edit" label="Edit (E)" onClick={() => setPanel("edit")} />
-          <IconButton icon="rotateLeft" label="Turn left (Shift+R)" className="roomy-only" onClick={() => turn(-90)} />
-          <IconButton icon="rotateRight" label="Turn right (R)" className="roomy-only" onClick={() => turn(90)} />
+          <IconButton icon={inPortfolio ? "inPortfolio" : "addTo"} label={inPortfolio ? "In a portfolio, add to another (P)" : "Add to a portfolio (P)"} className={`in-details ${inPortfolio ? "starred" : ""}`} onClick={() => setPanel("portfolio")} />
+          <IconButton icon="edit" label="Edit (E)" className="in-details" onClick={() => setPanel("edit")} />
           <IconButton icon="face" label={showFaces ? "Hide the faces" : "Show the faces"} aria-pressed={showFaces} onClick={() => setShowFaces(!showFaces)} />
           <IconButton icon={zoomed ? "zoomOut" : "zoomIn"} label={zoomed ? "Whole photo (0)" : "Zoom (+)"} className="roomy-only" onClick={() => (zoomed ? stage.current?.resetZoom() : stage.current?.zoomBy(2))} />
           <IconButton icon="play" label="Slideshow (Space)" className="roomy-only" onClick={() => setPanel("slideshow")} />
@@ -378,7 +382,6 @@ export function Viewer({ accessKey }: { accessKey: string }) {
           items={[
             { icon: "similar", label: "Similar photos", onSelect: () => navigate(`/similar/${accessKey}`) },
             { icon: "photos", label: "Show in Photos", onSelect: () => navigate(`/?photo=${accessKey}`) },
-            media.location && { icon: "map", label: "Show on the map", onSelect: () => navigate(`/map?media=${accessKey}&lat=${media.location!.latitude}&lon=${media.location!.longitude}`) },
             { icon: "play", label: "Slideshow", onSelect: () => setPanel("slideshow") },
             { icon: "rotateLeft", label: "Turn left", onSelect: () => turn(-90) },
             { icon: "rotateRight", label: "Turn right", onSelect: () => turn(90) },
@@ -396,7 +399,6 @@ export function Viewer({ accessKey }: { accessKey: string }) {
             canFullscreen && narrow && { icon: "fullscreen", label: "Full screen", onSelect: toggleFullscreen },
             { icon: "first", label: source?.kind === "timeline" ? "Newest photo" : "First photo", onSelect: () => void goTo(0) },
             { icon: "last", label: source?.kind === "timeline" ? "Oldest photo" : "Last photo", onSelect: () => void goTo(length - 1) },
-            { icon: "shuffle", label: "Random photo", onSelect: random },
             { icon: "goto", label: "Go to a photo by its id", onSelect: () => setPanel("goto") },
             { icon: "copy", label: "Copy the id", onSelect: () => void copyText(media.original.id, "Photo id") },
           ]}
